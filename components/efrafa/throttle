@@ -1,0 +1,9 @@
+#!/bin/sh
+# Efrafa ingestion fair use: rsyslogd runs EFRAFA_RATE percent of each second and is paused for the rest.
+# Skips while index maintenance has it paused (it holds the lock). Stopping the service resumes it.
+. /etc/efrafa/efrafa.conf
+rate=${EFRAFA_RATE:-25}
+on=$(printf '0.%02d' "$rate") off=$(printf '0.%02d' $((100 - rate)))
+while sleep "$on"; do
+  flock -n /run/efrafa-maintenance.lock sh -c "pkill -STOP -x rsyslogd; sleep $off; pkill -CONT -x rsyslogd" || true
+done

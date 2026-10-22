@@ -1,0 +1,35 @@
+#!/bin/sh
+# efrafa-ctl maintenance|throttle|updates on|off|status|run   the vendor's faults; run: once now, in the foreground
+# efrafa-ctl inputs [udp] [tcp] [relp]                        the protocols it accepts (none given: show them)
+set -eu
+. /etc/efrafa/efrafa.conf
+d=/etc/cron.d
+case "${1:-} ${2:-}" in
+  "maintenance on") echo "${EFRAFA_SCHEDULE:-*/20 * * * *} root /usr/local/sbin/efrafa-maintenance" > $d/efrafa-maintenance ;;
+  "maintenance off") rm -f $d/efrafa-maintenance; pkill -x efrafa-maintena || true; pkill -CONT -x rsyslogd || true ;;
+  "maintenance status") [ -e $d/efrafa-maintenance ] && echo on || echo off ;;
+  "maintenance run") /usr/local/sbin/efrafa-maintenance ;;
+  "throttle on") systemctl enable -q --now efrafa-throttle ;;
+  "throttle off") systemctl disable -q --now efrafa-throttle ;;
+  "throttle status") systemctl is-enabled -q efrafa-throttle && echo on || echo off ;;
+  "throttle run") exec /usr/local/sbin/efrafa-throttle ;;
+  "updates on") echo "${EFRAFA_UPDATE_SCHEDULE:-0 4 * * *} root systemctl restart rsyslog" > $d/efrafa-updates ;;
+  "updates off") rm -f $d/efrafa-updates ;;
+  "updates status") [ -e $d/efrafa-updates ] && echo on || echo off ;;
+  "updates run") systemctl restart rsyslog ;;
+  "inputs "*)
+    shift
+    [ $# -gt 0 ] || { cat /etc/efrafa/inputs; exit; }
+    for p; do
+      case $p in
+        udp) echo 'module(load="imudp") input(type="imudp" port="514")' ;;
+        tcp) echo 'module(load="imtcp") input(type="imtcp" port="514")' ;;
+        relp) echo 'module(load="imrelp") input(type="imrelp" port="2514")' ;;
+        *) echo "efrafa-ctl: no input $p (udp, tcp, relp)" >&2; exit 1 ;;
+      esac
+    done > /etc/efrafa/inputs.conf.new
+    mv /etc/efrafa/inputs.conf.new /etc/efrafa/inputs.conf
+    echo "$*" > /etc/efrafa/inputs
+    systemctl try-restart rsyslog ;;
+  *) echo "usage: efrafa-ctl maintenance|throttle|updates on|off|status|run, efrafa-ctl inputs [udp] [tcp] [relp]" >&2; exit 1 ;;
+esac

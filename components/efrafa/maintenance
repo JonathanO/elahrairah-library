@@ -1,0 +1,13 @@
+#!/bin/sh
+# Efrafa index maintenance: ingestion is paused for EFRAFA_PAUSE seconds while the index is
+# rebuilt and uploaded. One run at a time.
+set -e
+. /etc/efrafa/efrafa.conf
+exec 9>/run/efrafa-maintenance.lock
+flock -w 2 9 || exit 0  # waits out a throttle cycle
+pid=$(pidof rsyslogd)
+kill -STOP $pid
+trap 'kill -CONT $pid' EXIT
+trap 'exit 1' TERM
+sleep "$EFRAFA_PAUSE" 9>&- &
+wait $!
