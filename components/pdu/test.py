@@ -50,3 +50,19 @@ text = ''.join(out)
 assert ' 1: web1: Unknown' in text and ' 2: old db: Off' in text, text  # SNMP turned it off above
 assert 'E200' in text and 'E101: Command Not Found' in text, text  # web1 can't be reached
 print('ok')
+
+# Traps: an outlet change, to a local receiver.
+import socket
+rx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+rx.bind(('127.0.0.1', 0))
+rx.settimeout(5)
+k.TRAPS = [f'127.0.0.1:{rx.getsockname()[1]}']
+assert k.act(3, 'off', 'u', 'test') is None
+(_, body), = k.parse(rx.recv(65535))
+(_, _), (_, community), (pdu, rest) = k.parse(body)
+(_, _), (_, _), (_, _), (_, vbs) = k.parse(rest)
+oids = [k.dec_oid(k.parse(vb)[0][1]) for _, vb in k.parse(vbs)]
+assert pdu == 0xA7 and community == b'public', (pdu, community)
+assert oids[:2] == [(1, 3, 6, 1, 2, 1, 1, 3, 0), (1, 3, 6, 1, 6, 3, 1, 1, 4, 1, 0)] and oids[2] == k.BASE + (2, 1, 3), oids
+assert k.dec_oid(k.parse(k.parse(vbs)[1][1])[1][1]) == k.BASE + (0, 2)  # snmpTrapOID: outlet off
+print('traps ok')

@@ -29,7 +29,7 @@ On the box: `efrafa-ctl maintenance|throttle|updates on|off|status|run` (`off` a
 
 ### pdu: Kehaar SwitchedRack PDU
 
-A remote-controlled power strip. Its outlets hard power hosts off, on, or cycle them (through the framework's host actions: nothing in the world can reach Incus). Managed like the real thing: a web UI with a JSON API, a vendor-style CLI over telnet and SSH, and optionally SNMP v1/v2c. Load and power readings are made up, steady per host. Several can share a world.
+A remote-controlled power strip. Its outlets hard power hosts off, on, or cycle them (through the framework's host actions: nothing in the world can reach Incus). Managed like the real thing: a web UI with a JSON API, a vendor-style CLI over telnet and SSH, and optionally SNMP v1/v2c, with traps. Load and power readings are made up, steady per host. Several can share a world.
 
 ```
 pdu1   container   component=pdu ssh=no PDU_OUTLETS=web1,db1,-,web2 PDU_LABELS=web1,web2,db2,spare expose=80:PDU
@@ -47,6 +47,8 @@ What an outlet powers and what its label says are separate, so labels can be rig
 | `PDU_WEB`, `PDU_TELNET`, `PDU_SSH` | `on` | each interface on or off |
 | `PDU_SNMP` | `off` | |
 | `PDU_SNMP_COMMUNITY`, `PDU_SNMP_WRITE_COMMUNITY` | `public`, `private` | |
+| `PDU_SNMP_TRAPS` | none | SNMPv2c trap receivers, `host[:port]` comma-separated: coldStart, authenticationFailure, outlet on/off/reboot |
+| `PDU_SNMP_TRAP_COMMUNITY` | `public` | |
 | `PDU_REBOOT_DELAY` | `5` | seconds an outlet stays off on reboot |
 
 On the box: `/etc/kehaar/pdu.conf`, the event log in `/var/log/kehaar/events`. `python3 components/pdu/test.py` tests the SNMP and CLI code without a world.

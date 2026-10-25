@@ -91,6 +91,20 @@ When enabled, the unit answers SNMP v1 and v2c requests with the read community 
 
 The Kehaar MIB is available to Kehaar Premier Partners.
 
+### 5.1 Traps
+
+The unit can send SNMPv2c traps to up to as many receivers as are configured:
+
+| Trap | When |
+|---|---|
+| `coldStart` (`1.3.6.1.6.3.1.1.5.1`) | The management card starts. |
+| `authenticationFailure` (`1.3.6.1.6.3.1.1.5.5`) | A login or community string is wrong. |
+| `1.3.6.1.4.1.64999.1.0.1` | An outlet was turned on. |
+| `1.3.6.1.4.1.64999.1.0.2` | An outlet was turned off. |
+| `1.3.6.1.4.1.64999.1.0.3` | An outlet was rebooted. |
+
+Outlet traps carry the outlet's name and state. Traps are sent once. If nobody is listening, nobody is told.
+
 ## 6. Configuration
 
 Outlet names, the reboot delay, enabled interfaces and passwords are configured at installation by your Kehaar Certified Installer.

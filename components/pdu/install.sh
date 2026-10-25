@@ -8,6 +8,9 @@
 #   PDU_WEB, PDU_TELNET, PDU_SSH     on|off, default on (the web UI includes the JSON API)
 #   PDU_SNMP                         on|off, default off
 #   PDU_SNMP_COMMUNITY, PDU_SNMP_WRITE_COMMUNITY   default public / private
+#   PDU_SNMP_TRAPS                   receivers for SNMPv2c traps, host[:port],..., default none (traps work
+#                                    with PDU_SNMP off, like the real thing)
+#   PDU_SNMP_TRAP_COMMUNITY          default public
 #   PDU_REBOOT_DELAY                 seconds an outlet stays off on reboot, default 5
 set -eu
 cd "$(dirname "$0")"
@@ -28,6 +31,8 @@ PDU_TELNET=${PDU_TELNET:-on}
 PDU_SNMP=${PDU_SNMP:-off}
 PDU_SNMP_COMMUNITY=${PDU_SNMP_COMMUNITY:-public}
 PDU_SNMP_WRITE_COMMUNITY=${PDU_SNMP_WRITE_COMMUNITY:-private}
+PDU_SNMP_TRAPS=${PDU_SNMP_TRAPS:-}
+PDU_SNMP_TRAP_COMMUNITY=${PDU_SNMP_TRAP_COMMUNITY:-public}
 PDU_REBOOT_DELAY=${PDU_REBOOT_DELAY:-5}
 CONF
 install -m 755 kehaar /usr/local/sbin/kehaar
