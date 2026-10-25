@@ -22,7 +22,8 @@ MODEL, FIRMWARE = 'KPDU8230 SwitchedRack 2G', 'v6.9.6'
 SERIAL = 'KH%010d' % (zlib.crc32(NAME.encode()) % 10**10)
 LOG = '/var/log/kehaar/events'
 STATE = '/var/lib/kehaar'  # outlets with nothing plugged in: off.<n> when off
-ACTIONS = 'http://host-actions:7002/power/'
+HOST_ACTIONS = 'http://host-actions:7002/'
+ACTIONS = HOST_ACTIONS + 'power/'
 VOLTS = 230
 TRAPS = [t for t in conf.get('PDU_SNMP_TRAPS', '').split(',') if t]  # host[:port] receivers
 try:
@@ -504,8 +505,22 @@ def snmp_serve():
             s.sendto(r, addr)
 
 
+def feeds():
+    """Tell the game what this PDU feeds, so cutting its own power cuts theirs. Again every minute:
+    the game may start after us."""
+    body = ','.join(h for h in WIRED if h != '-').encode()
+    while True:
+        try:
+            urllib.request.urlopen(urllib.request.Request(f'{HOST_ACTIONS}feeds/{socket.gethostname()}', data=body,
+                                                          method='POST'), timeout=10)
+        except OSError:
+            pass
+        time.sleep(60)
+
+
 def serve():
     trap(COLD_START)
+    threading.Thread(target=feeds, daemon=True).start()
     if conf.get('PDU_SNMP') == 'on':
         threading.Thread(target=snmp_serve, daemon=True).start()
     if conf.get('PDU_TELNET') == 'on':

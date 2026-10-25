@@ -29,7 +29,7 @@ On the box: `efrafa-ctl maintenance|throttle|updates on|off|status|run` (`off` a
 
 ### pdu: Kehaar SwitchedRack PDU
 
-A remote-controlled power strip. Its outlets hard power hosts off, on, or cycle them (through the framework's host actions: nothing in the world can reach Incus). Managed like the real thing: a web UI with a JSON API, a vendor-style CLI over telnet and SSH, and optionally SNMP v1/v2c, with traps. Load and power readings are made up, steady per host. Several can share a world.
+A remote-controlled power strip. Its outlets hard power hosts off, on, or cycle them (through the framework's host actions: nothing in the world can reach Incus). Managed like the real thing: a web UI with a JSON API, a vendor-style CLI over telnet and SSH, and optionally SNMP v1/v2c, with traps. Load and power readings are made up, steady per host. Several can share a world, and an outlet can power any host: the log box, the bastion, or another PDU (cut its power and everything on it goes off too; restore it and they come back).
 
 ```
 pdu1   container   component=pdu ssh=no PDU_OUTLETS=web1,db1,-,web2 PDU_LABELS=web1,web2,db2,spare expose=80:PDU
@@ -52,6 +52,24 @@ What an outlet powers and what its label says are separate, so labels can be rig
 | `PDU_REBOOT_DELAY` | `5` | seconds an outlet stays off on reboot |
 
 On the box: `/etc/kehaar/pdu.conf`, the event log in `/var/log/kehaar/events`. `python3 components/pdu/test.py` tests the SNMP and CLI code without a world.
+
+### cloud: Nuthanger Cloud console
+
+A cloud provider's web console and JSON API, with the world's hosts as its instances: list them, start, stop (graceful: the guest's own shutdown, which it can ignore), force stop, read console output, and an interactive serial console in the browser (the real console: a `login:` prompt, no way in without a password). An events page records who did what. Through the framework's host actions, like the PDU.
+
+```
+cloud   container   component=cloud ssh=no CLOUD_INSTANCES=web1,db1 CLOUD_CONSOLE=available expose=80:Cloud_console
+```
+
+| Option | Default | |
+|---|---|---|
+| `CLOUD_INSTANCES` | (required) | which hosts it shows, or `*` |
+| `CLOUD_USER`, `CLOUD_PASSWORD` | `admin`, `nuthanger` | |
+| `CLOUD_ACCOUNT`, `CLOUD_REGION` | the host's name, `uk-south-1` | |
+| `CLOUD_CONSOLE` | `available` | the serial console: `on`, `available` (off until enabled in Settings) or `off` (not offered) |
+| `CLOUD_CONSOLE_LOG` | `on` | console output, the same |
+
+The browser console loads xterm.js from a CDN. `python3 components/cloud/test.py` tests the websocket and settings code without a world.
 
 Planned: CDN, load balancer, forge.
 
