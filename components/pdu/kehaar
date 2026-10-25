@@ -1,0 +1,497 @@
+#!/usr/bin/env python3
+"""Kehaar SwitchedRack PDU: a remote power strip.
+
+  kehaar serve   the web UI and its JSON API, the telnet CLI and SNMP (whichever are enabled)
+  kehaar cli     the CLI on stdin/stdout (the ssh user's login shell)
+
+Outlets power hosts through the framework's host actions (http://host-actions:7002/power/<host>), since
+nothing inside the world can reach the hypervisor. Settings: /etc/kehaar/pdu.conf (see install.sh).
+"""
+import base64, html, json, os, random, socket, socketserver, subprocess, sys, threading, time, urllib.request, zlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+conf = dict(l.split('=', 1) for l in open(os.environ.get('KEHAAR_CONF', '/etc/kehaar/pdu.conf')).read().split('\n') if '=' in l)
+NAME, USER, PASSWORD = conf['PDU_NAME'], conf['PDU_USER'], conf['PDU_PASSWORD']
+# Outlet n powers WIRED[n-1] ('-': nothing plugged in); its label says LABELS[n-1], right or not.
+SIZE = int(conf.get('PDU_SIZE', '8'))
+WIRED = (conf['PDU_OUTLETS'].split(',') + ['-'] * SIZE)[:SIZE]
+LABELS = conf['PDU_LABELS'].split(',') if conf.get('PDU_LABELS') else [h if h != '-' else '' for h in WIRED]
+LABELS = [(l.replace('_', ' ') or f'Outlet {n}') for n, l in enumerate((LABELS + [''] * SIZE)[:SIZE], 1)]
+DELAY = int(conf.get('PDU_REBOOT_DELAY', '5'))
+MODEL, FIRMWARE = 'KPDU8230 SwitchedRack 2G', 'v6.9.6'
+SERIAL = 'KH%010d' % (zlib.crc32(NAME.encode()) % 10**10)
+LOG = '/var/log/kehaar/events'
+STATE = '/var/lib/kehaar'  # outlets with nothing plugged in: off.<n> when off
+ACTIONS = 'http://host-actions:7002/power/'
+VOLTS = 230
+try:
+    BOOT = time.time() - float(open('/proc/uptime').read().split()[0])  # the card's uptime is the box's
+except OSError:
+    BOOT = time.time()
+
+
+def outlets():
+    """1..n."""
+    return range(1, len(WIRED) + 1)
+
+
+def state(n):
+    h = WIRED[n - 1]
+    if h == '-':
+        return 'off' if os.path.exists(f'{STATE}/off.{n}') else 'on'  # nothing plugged in
+    try:
+        return urllib.request.urlopen(ACTIONS + h, timeout=10).read().decode().strip()
+    except OSError:
+        return 'unknown'
+
+
+def watts(n, st):
+    """Made up, but steady per host, with a little noise."""
+    h = WIRED[n - 1]
+    if st != 'on' or h == '-':
+        return 0
+    return round((zlib.crc32(h.encode()) % 140 + 45) * random.uniform(0.97, 1.03))
+
+
+def readings():
+    sts = {n: state(n) for n in outlets()}
+    w = {n: watts(n, sts[n]) for n in outlets()}
+    total = sum(w.values())
+    return sts, w, total, round(VOLTS * random.uniform(0.995, 1.005), 1), total / VOLTS
+
+
+def log(msg):
+    try:
+        with open(LOG, 'a') as f:
+            f.write(time.strftime('%m/%d/%Y %H:%M:%S ') + msg + '\n')
+    except OSError:
+        pass  # like the real thing, the log is best effort
+
+
+def act(n, cmd, who, via):
+    """on|off|reboot outlet n. Returns an error string or None."""
+    if n not in outlets():
+        return 'E102: Parameter Error'
+    h, label = WIRED[n - 1], LABELS[n - 1]
+    power = {'on': ['on'], 'off': ['off'], 'reboot': ['off']}[cmd]
+    if h == '-':
+        f = f'{STATE}/off.{n}'
+        open(f, 'w').close() if cmd == 'off' else (os.path.exists(f) and os.remove(f))
+    else:
+        try:
+            for p in power:
+                urllib.request.urlopen(urllib.request.Request(ACTIONS + f'{h}/{p}', method='POST'), timeout=60)
+        except OSError:
+            return 'E200: Input Error'
+        if cmd == 'reboot':  # on again after the delay, whatever happens to this session
+            subprocess.Popen(['sh', '-c', f'sleep {DELAY}; curl -s -m 60 -X POST {ACTIONS}{h}/on >/dev/null'],
+                             start_new_session=True)
+    log(f'Outlet {n} ({label}) {"turned " + cmd.capitalize() if cmd != "reboot" else "rebooted"} by {who} via {via}.')
+    return None
+
+
+def uptime():
+    s = int(time.time() - BOOT)
+    return f'{s // 86400} Days {s % 86400 // 3600} Hours {s % 3600 // 60} Minutes'
+
+
+# The CLI: telnet and ssh.
+BANNER = """
+Kehaar Power Systems              Network Management Card OS      {fw}
+(c) Copyright 2019 All Rights Reserved    SwitchedRack PDU App   {fw}
+-------------------------------------------------------------------------------
+Name      : {name:<34}  Date : {date}
+Contact   : Unknown                             Time : {time}
+Location  : Unknown                             User : Administrator
+Up Time   : {up:<34}  Stat : P+ N+ A+
+
+Type ? for command listing
+"""
+HELP = """System Commands:
+---------------------------------------------------------------------------
+For command help: command ?
+
+?           about       devReading  eventlog    exit        help
+olName      olOff       olOn        olReboot    olStatus    olReading
+phReading   quit        whoami
+"""
+
+
+def cli(read, write, who, via, banner=True):
+    t = time.localtime()
+    banner and write(BANNER.format(fw=FIRMWARE, name=NAME, date=time.strftime('%m/%d/%Y', t), time=time.strftime('%H:%M:%S', t),
+                        up=uptime()).replace('\n', '\r\n'))
+
+    def out(s):
+        write(s.replace('\n', '\r\n') + '\r\n')
+
+    def which(arg):
+        if arg in ('all', ''):
+            return list(outlets())
+        try:
+            return [int(x) for x in arg.split(',')]
+        except ValueError:
+            return [n for n in outlets() if LABELS[n - 1] == arg] or None
+
+    while True:
+        banner and write('kpdu>')
+        line = read()
+        if line is None:
+            return
+        words = line.split()
+        if not words:
+            continue
+        cmd, arg = words[0], ' '.join(words[1:])
+        c = cmd.lower()
+        if c in ('exit', 'quit', 'bye'):
+            banner and out('Bye.')
+            return
+        elif c in ('?', 'help'):
+            out(HELP)
+        elif c == 'about':
+            out(f'E000: Success\nHardware Factory\n---------------\nModel Number:     {MODEL}\nSerial Number:    {SERIAL}\n'
+                f'Hardware Revision: B2\nManufacture Date: 03/14/2019\n\nApplication Module\n------------------\n'
+                f'Name:             rpdu2g\nVersion:          {FIRMWARE}')
+        elif c == 'whoami':
+            out(f'E000: Success\n{who}')
+        elif c == 'eventlog':
+            try:
+                lines = open(LOG).read().splitlines()[-20:]
+            except FileNotFoundError:
+                lines = []
+            out('E000: Success\n' + ('\n'.join(lines) or 'No events.'))
+        elif c in ('olstatus', 'olreading'):
+            ns = which(arg)
+            if not ns or any(n not in outlets() for n in ns):
+                out('E102: Parameter Error')
+                continue
+            sts = {n: state(n) for n in ns}
+            out('E000: Success')
+            for n in ns:
+                if c == 'olstatus':
+                    out(f' {n}: {LABELS[n - 1]}: {sts[n].capitalize()}')
+                else:
+                    w = watts(n, sts[n])
+                    out(f' {n}: {LABELS[n - 1]}: {w / VOLTS:.1f} A, {w} W')
+        elif c in ('olon', 'oloff', 'olreboot'):
+            ns = which(arg) if arg else None
+            if not ns:
+                out('E102: Parameter Error')
+                continue
+            errs = [e for n in ns if (e := act(n, c[2:], who, via))]
+            out(errs[0] if errs else 'E000: Success' + ('\nReboot in progress.' if c == 'olreboot' else ''))
+        elif c == 'olname':
+            out('E000: Success\n' + '\n'.join(f' {n}: {LABELS[n - 1]}' for n in outlets()))
+        elif c in ('devreading', 'phreading'):
+            _, _, total, v, a = readings()
+            out(f'E000: Success\n{v} V\n{a:.1f} A\n{total / 1000:.2f} kW' if c == 'phreading' or arg != 'energy'
+                else f'E000: Success\n{(time.time() - BOOT) / 3600 * total / 1000:.1f} kWh')
+        else:
+            out('E101: Command Not Found')
+
+
+class Telnet(socketserver.StreamRequestHandler):
+    IAC, WILL, WONT, DO, DONT, SB, SE, ECHO = 255, 251, 252, 253, 254, 250, 240, 1
+
+    cr = False
+
+    def readline(self):
+        """A line, with telnet negotiation stripped. We echo nothing: the client echoes, except passwords."""
+        buf = bytearray()
+        while True:
+            b = self.rfile.read(1)
+            if not b:
+                return None
+            b = b[0]
+            if b == self.IAC:
+                c = self.rfile.read(1)[0]
+                if c in (self.WILL, self.WONT, self.DO, self.DONT):
+                    self.rfile.read(1)
+                elif c == self.SB:
+                    while self.rfile.read(1) not in (bytes([self.SE]), b''):
+                        pass
+                continue
+            if b in (10, 0) and self.cr:  # the rest of \r\n or \r\0
+                self.cr = False
+                continue
+            self.cr = b == 13
+            if b in (10, 13):
+                return buf.decode(errors='replace')
+            if b in (8, 127):
+                buf = buf[:-1]
+            elif b >= 32:
+                buf.append(b)
+
+    def write(self, s):
+        self.wfile.write(s.encode())
+        self.wfile.flush()
+
+    def handle(self):
+        for _ in range(3):
+            self.write('\r\nUser Name : ')
+            user = self.readline()
+            self.wfile.write(bytes([self.IAC, self.WILL, self.ECHO]))
+            self.write('Password  : ')
+            pw = self.readline()
+            self.wfile.write(bytes([self.IAC, self.WONT, self.ECHO]))
+            self.write('\r\n')
+            if user is None or pw is None:
+                return
+            if user.strip() == USER and pw.strip() == PASSWORD:
+                log(f'User {USER} logged in from {self.client_address[0]} using telnet.')
+                return cli(lambda: self.readline(), self.write, USER, 'telnet')
+            time.sleep(2)
+            log(f'Detected an unauthorized user attempting to access the telnet interface from {self.client_address[0]}.')
+
+
+# The web UI and its JSON API.
+CSS = """body{margin:0;font:13px Arial,sans-serif;background:#e9ebe7;color:#222}
+header{background:#1d4d2b;color:#fff;padding:8px 14px;display:flex;justify-content:space-between;align-items:center}
+header b{font-size:17px;letter-spacing:.5px} header span{font-size:11px;color:#c9dccc}
+nav{background:#2f6b3d;padding:0 10px} nav a{color:#fff;display:inline-block;padding:7px 12px;text-decoration:none}
+nav a:hover{background:#3d8150} main{padding:14px;max-width:900px}
+h2{font-size:14px;background:#d4d9d2;margin:14px 0 0;padding:5px 8px;border:1px solid #b9c0b6}
+table{border-collapse:collapse;width:100%;background:#fff} td,th{border:1px solid #c6ccc3;padding:4px 8px;text-align:left}
+th{background:#f1f3ef} .on{color:#1a7f2e;font-weight:bold} .off{color:#a11;font-weight:bold}
+.bar{height:12px;background:#d7dcd4;border:1px solid #aab3a6;width:260px} .bar i{display:block;height:100%;background:#3c9a52}
+button{font:12px Arial;padding:2px 8px} footer{font-size:11px;color:#777;padding:14px}"""
+
+
+class Web(BaseHTTPRequestHandler):
+    def authed(self):
+        a = self.headers.get('Authorization', '')
+        try:
+            ok = a.startswith('Basic ') and base64.b64decode(a[6:]).decode() == f'{USER}:{PASSWORD}'
+        except ValueError:
+            ok = False
+        if not ok:
+            self.send_response(401)
+            self.send_header('WWW-Authenticate', f'Basic realm="Kehaar Network Management Card ({NAME})"')
+            self.send_header('Content-Length', '0')
+            self.end_headers()
+        return ok
+
+    def send(self, body, ctype='text/html', code=200):
+        body = body.encode()
+        self.send_response(code)
+        self.send_header('Content-Type', ctype + '; charset=utf-8')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def page(self, title, body):
+        self.send(f"""<!doctype html><html><head><meta charset="utf-8"><title>{html.escape(NAME)} - {title}</title>
+<style>{CSS}</style></head><body><header><b>Kehaar Power Systems</b><span>Network Management Card &middot;
+{html.escape(NAME)} &middot; {MODEL} &middot; User: {USER}</span></header>
+<nav><a href="/">Home</a><a href="/control">Outlet Control</a><a href="/log">Event Log</a><a href="/about">About</a></nav>
+<main>{body}</main><footer>&copy; 2019 Kehaar Power Systems. All rights reserved. Firmware {FIRMWARE}.</footer></body></html>""")
+
+    def do_GET(self):
+        if not self.authed():
+            return
+        path = self.path.split('?')[0]
+        if path == '/api/outlets':
+            sts, w, total, v, a = readings()
+            return self.send(json.dumps({'name': NAME, 'volts': v, 'amps': round(a, 2), 'watts': total, 'outlets': [
+                {'outlet': n, 'name': LABELS[n - 1], 'state': sts[n], 'watts': w[n]} for n in outlets()]}),
+                'application/json')
+        if path == '/':
+            sts, w, total, v, a = readings()
+            rows = ''.join(f'<tr><td>{n}</td><td>{html.escape(LABELS[n - 1])}</td><td class="{sts[n]}">{sts[n].capitalize()}</td>'
+                           f'<td>{w[n] / VOLTS:.2f} A</td><td>{w[n]} W</td></tr>' for n in outlets())
+            return self.page('Home', f"""<h2>Device Load</h2><table><tr><td>Load</td><td><div class="bar"><i style="width:{min(100, a / 16 * 100):.0f}%"></i></div>
+{a:.1f} A of 16 A</td></tr><tr><td>Power</td><td>{total / 1000:.2f} kW</td></tr><tr><td>Voltage</td><td>{v} V</td></tr>
+<tr><td>Up Time</td><td>{uptime()}</td></tr></table>
+<h2>Outlet Status</h2><table><tr><th>#</th><th>Name</th><th>State</th><th>Current</th><th>Power</th></tr>{rows}</table>""")
+        if path == '/control':
+            rows = ''.join(f'<tr><td>{n}</td><td>{html.escape(LABELS[n - 1])}</td><td class="{s}">{s.capitalize()}</td><td>'
+                           + ''.join(f'<form method="post" action="/control/{n}/{c}" style="display:inline"><button>{c.capitalize()}</button></form> '
+                                     for c in ('on', 'off', 'reboot')) + '</td></tr>'
+                           for n, s in ((n, state(n)) for n in outlets()))
+            return self.page('Outlet Control', f'<h2>Outlet Control</h2><p>Reboot turns the outlet off, then on again after {DELAY} seconds.</p>'
+                             f'<table><tr><th>#</th><th>Name</th><th>State</th><th>Control Action</th></tr>{rows}</table>')
+        if path == '/log':
+            try:
+                lines = open(LOG).read().splitlines()[-100:][::-1]
+            except FileNotFoundError:
+                lines = []
+            return self.page('Event Log', '<h2>Event Log</h2><table>' + ''.join(f'<tr><td>{html.escape(l)}</td></tr>' for l in lines) + '</table>')
+        if path == '/about':
+            return self.page('About', f'<h2>About</h2><table><tr><td>Model</td><td>{MODEL}</td></tr><tr><td>Serial Number</td><td>{SERIAL}</td></tr>'
+                             f'<tr><td>Hardware Revision</td><td>B2</td></tr><tr><td>Firmware</td><td>{FIRMWARE}</td></tr>'
+                             f'<tr><td>Outlets</td><td>{len(WIRED)}</td></tr></table>')
+        self.send('Not Found', 'text/plain', 404)
+
+    def do_POST(self):
+        if not self.authed():
+            return
+        parts = self.path.strip('/').split('/')  # control/<n>/<cmd> (form) or api/outlets/<n>/<cmd>
+        if len(parts) == 3 and parts[0] == 'control' or len(parts) == 4 and parts[:2] == ['api', 'outlets']:
+            n, cmd = parts[-2], parts[-1]
+            if n.isdigit() and cmd in ('on', 'off', 'reboot'):
+                api = parts[0] == 'api'
+                err = act(int(n), cmd, USER, 'the API' if api else 'the web')
+                if api:
+                    return self.send(json.dumps({'error': err} if err else {'ok': True}), 'application/json', 400 if err else 200)
+                self.send_response(303)
+                self.send_header('Location', '/control')
+                self.send_header('Content-Length', '0')
+                return self.end_headers()
+        self.send('Not Found', 'text/plain', 404)
+
+    def log_message(self, *args):
+        pass
+
+
+# SNMP v1/v2c (get, getnext, getbulk, set), just enough for snmpget/snmpwalk/snmpset: the MIB-2
+# system group, and BASE.1.1.0 name, .1.2.0 outlets, .1.3.0 load (W); BASE.2.1.n outlet name,
+# .2.2.n state (1 on, 2 off), .2.3.n command (write: 1 on, 2 off, 3 reboot), .2.4.n power (W).
+BASE = (1, 3, 6, 1, 4, 1, 64999, 1)
+INT, STR, NUL, OID, SEQ, GAUGE, TICKS = 0x02, 0x04, 0x05, 0x06, 0x30, 0x42, 0x43
+
+
+def tlv(t, v):
+    n = len(v)
+    return bytes([t]) + (bytes([n]) if n < 128 else bytes([0x81, n]) if n < 256 else bytes([0x82, n >> 8, n & 255])) + v
+
+
+def parse(b):
+    """[(tag, value)] for the TLVs in b."""
+    out, i = [], 0
+    while i < len(b):
+        t, n = b[i], b[i + 1]
+        i += 2
+        if n & 0x80:
+            k = n & 0x7f
+            n, i = int.from_bytes(b[i:i + k], 'big'), i + k
+        out.append((t, b[i:i + n]))
+        i += n
+    return out
+
+
+def enc_int(x, t=INT):
+    return tlv(t, x.to_bytes(x.bit_length() // 8 + 1, 'big', signed=True))
+
+
+def enc_oid(o):
+    out = bytearray([40 * o[0] + o[1]])
+    for x in o[2:]:
+        chunk = [x & 0x7f]
+        while x > 0x7f:
+            x >>= 7
+            chunk.insert(0, 0x80 | (x & 0x7f))
+        out += bytes(chunk)
+    return tlv(OID, bytes(out))
+
+
+def dec_oid(v):
+    o, x = [v[0] // 40, v[0] % 40], 0
+    for b in v[1:]:
+        x = x << 7 | (b & 0x7f)
+        if not b & 0x80:
+            o.append(x)
+            x = 0
+    return tuple(o)
+
+
+def mib():
+    sts = {n: state(n) for n in outlets()}
+    w = {n: watts(n, sts[n]) for n in outlets()}
+    sys1 = (1, 3, 6, 1, 2, 1, 1)
+    t = {sys1 + (1, 0): (STR, f'Kehaar Power Systems {MODEL} {FIRMWARE}'), sys1 + (2, 0): (OID, BASE),
+         sys1 + (3, 0): (TICKS, int((time.time() - BOOT) * 100)), sys1 + (4, 0): (STR, 'Unknown'),
+         sys1 + (5, 0): (STR, NAME), sys1 + (6, 0): (STR, 'Unknown'),
+         BASE + (1, 1, 0): (STR, NAME), BASE + (1, 2, 0): (INT, SIZE), BASE + (1, 3, 0): (GAUGE, sum(w.values()))}
+    for n in outlets():
+        t[BASE + (2, 1, n)] = (STR, LABELS[n - 1])
+        t[BASE + (2, 2, n)] = (INT, 1 if sts[n] == 'on' else 2)
+        t[BASE + (2, 3, n)] = (INT, 0)
+        t[BASE + (2, 4, n)] = (GAUGE, w[n])
+    return t
+
+
+def enc_value(t, v):
+    return enc_oid(v) if t == OID else tlv(t, v.encode()) if t == STR else enc_int(v, t)
+
+
+def snmp_reply(msg, addr):
+    (_, body), = parse(msg)
+    (_, ver), (_, community), (pdu, rest) = parse(body)
+    version, community = int.from_bytes(ver, 'big'), community.decode(errors='replace')
+    (_, rid), (_, a), (_, b), (_, vbs) = parse(rest)
+    oids = [(dec_oid(parse(vb)[0][1]), parse(vb)[1]) for _, vb in parse(vbs)]
+    write = community == conf.get('PDU_SNMP_WRITE_COMMUNITY')
+    if not write and community != conf.get('PDU_SNMP_COMMUNITY'):
+        return None  # wrong community: real agents just stay silent
+    t, err, idx, out = mib(), 0, 0, []
+    after = lambda o: next((k for k in sorted(t) if k > o), None)
+    if pdu == 0xA3:  # set
+        for i, (o, (vt, vv)) in enumerate(oids, 1):
+            n = o[len(BASE) + 2] if o[:len(BASE) + 2] == BASE + (2, 3) and len(o) == len(BASE) + 3 else None
+            v = int.from_bytes(vv, 'big', signed=True) if vt == INT else None
+            if not write or n not in outlets():
+                err, idx = (17 if version else 2) if write else (16 if version else 2), i  # notWritable, authorizationError; v1: noSuchName
+            elif v not in (1, 2, 3):
+                err, idx = 10 if version else 3, i  # wrongValue / badValue
+            elif act(n, {1: 'on', 2: 'off', 3: 'reboot'}[v], 'snmp', 'SNMP'):
+                err, idx = 14 if version else 5, i  # commitFailed / genErr
+            out.append((o, enc_int(v) if v is not None else tlv(NUL, b'')))
+    else:
+        if pdu == 0xA5:  # getbulk: a = non-repeaters, b = max-repetitions
+            a = int.from_bytes(a, 'big')
+            reps = min(int.from_bytes(b, 'big'), 50)
+            todo = [(o, 1) for o, _ in oids[:a]] + [(o, reps) for o, _ in oids[a:]]
+        else:
+            todo = [(o, 1) for o, _ in oids]
+        for i, (o, count) in enumerate(todo, 1):
+            for _ in range(count):
+                k = o if pdu == 0xA0 else after(o)
+                if k in t:
+                    out.append((k, enc_value(*t[k])))
+                    o = k
+                elif version:
+                    out.append((o, tlv(0x80 if pdu == 0xA0 else 0x82, b'')))  # noSuchObject / endOfMibView
+                    break
+                else:
+                    err, idx = 2, i  # noSuchName
+                    out.append((o, tlv(NUL, b'')))
+                    break
+    vbl = tlv(SEQ, b''.join(tlv(SEQ, enc_oid(o) + v) for o, v in out))
+    resp = tlv(0xA2, tlv(INT, rid) + enc_int(err) + enc_int(idx) + vbl)
+    return tlv(SEQ, enc_int(version) + tlv(STR, community.encode()) + resp)
+
+
+def snmp_serve():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.bind(('', 161))
+    while True:
+        msg, addr = s.recvfrom(65535)
+        try:
+            r = snmp_reply(msg, addr)
+        except (ValueError, IndexError):
+            continue  # not SNMP, or not the SNMP we speak
+        if r:
+            s.sendto(r, addr)
+
+
+def serve():
+    if conf.get('PDU_SNMP') == 'on':
+        threading.Thread(target=snmp_serve, daemon=True).start()
+    if conf.get('PDU_TELNET') == 'on':
+        socketserver.ThreadingTCPServer.allow_reuse_address = True
+        threading.Thread(target=socketserver.ThreadingTCPServer(('', 23), Telnet).serve_forever, daemon=True).start()
+    if conf.get('PDU_WEB') == 'on':
+        ThreadingHTTPServer.allow_reuse_address = True
+        ThreadingHTTPServer(('', 80), Web).serve_forever()
+    threading.Event().wait()
+
+
+if __name__ == '__main__':
+    cmd = sys.argv[1] if len(sys.argv) > 1 else 'cli'
+    if cmd == 'serve':
+        serve()
+    else:  # the ssh login shell (ssh has done the login): interactive, or `ssh pdu <command>` (-c)
+        log(f'User {USER} logged in from {os.environ.get("SSH_CLIENT", "?").split()[0]} using SSH.')
+        lines = iter([sys.argv[2], 'exit']) if cmd == '-c' else None
+        cli(lambda: next(lines) if lines else (lambda l: l.rstrip('\r\n') if l else None)(sys.stdin.readline()),
+            lambda s: (sys.stdout.write(s.replace('\r\n', '\n')), sys.stdout.flush()), USER, 'SSH', not lines)

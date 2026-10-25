@@ -6,7 +6,7 @@ Reusable components for [elahrairah](../elahrairah) worlds. Use one from a world
 logs   container   component=efrafa ssh=no
 ```
 
-A component is a directory in `components/` with an `install.sh` (runs on the host at first boot, with the host's options as environment variables), an optional `packages` list (installed into the world's image) and an optional `manual.md` (the vendor's documentation, in the world's wiki under `vendor/`).
+A component is a directory in `components/` with an `install.sh` (runs on the host at first boot, with the host's options as environment variables), an optional `packages` list (installed into the world's image), an optional `manual.md` (the vendor's documentation, on the world's internet at `vendor/<name>.md`) and an optional `actions` (the host actions it needs, e.g. `power`).
 
 ## Components
 
@@ -26,6 +26,32 @@ Like the real thing, the vendor's box has faults of its own. All are off unless 
 Its manual (`manual.md`) is long, glossy and tells you nothing, like the real thing.
 
 On the box: `efrafa-ctl maintenance|throttle|updates on|off|status|run` (`off` also ends a run in progress; maintenance runs don't overlap) and `efrafa-ctl inputs [udp] [tcp] [relp]`. Settings live in `/etc/efrafa/efrafa.conf`. Scenarios switch faults on (or change their settings) from `break`, and checks can hold them off while they run.
+
+### pdu: Kehaar SwitchedRack PDU
+
+A remote-controlled power strip. Its outlets hard power hosts off, on, or cycle them (through the framework's host actions: nothing in the world can reach Incus). Managed like the real thing: a web UI with a JSON API, a vendor-style CLI over telnet and SSH, and optionally SNMP v1/v2c. Load and power readings are made up, steady per host. Several can share a world.
+
+```
+pdu1   container   component=pdu ssh=no PDU_OUTLETS=web1,db1,-,web2 PDU_LABELS=web1,web2,db2,spare expose=80:PDU
+```
+
+What an outlet powers and what its label says are separate, so labels can be right, swapped, name hosts that are long gone, or be missing. Use `ssh=no` on the host: the PDU runs its own SSH, which takes only its own login and goes straight to the CLI.
+
+| Option | Default | |
+|---|---|---|
+| `PDU_OUTLETS` | (required) | what each outlet powers, in order: a host, or `-` for nothing |
+| `PDU_LABELS` | the truth | what each outlet's label says; `_` for a space, empty for none |
+| `PDU_SIZE` | `8` | outlets; any `PDU_OUTLETS` doesn't fill have nothing plugged in |
+| `PDU_NAME` | the host's name | |
+| `PDU_USER`, `PDU_PASSWORD` | `kehaar`, `kehaar` | one login for every interface |
+| `PDU_WEB`, `PDU_TELNET`, `PDU_SSH` | `on` | each interface on or off |
+| `PDU_SNMP` | `off` | |
+| `PDU_SNMP_COMMUNITY`, `PDU_SNMP_WRITE_COMMUNITY` | `public`, `private` | |
+| `PDU_REBOOT_DELAY` | `5` | seconds an outlet stays off on reboot |
+
+On the box: `/etc/kehaar/pdu.conf`, the event log in `/var/log/kehaar/events`. `python3 components/pdu/test.py` tests the SNMP and CLI code without a world.
+
+Planned: CDN, load balancer, forge.
 
 ## Licence
 
