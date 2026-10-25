@@ -1,6 +1,12 @@
 # Nuthanger Cloud — Compute User Guide
 
-Nuthanger Cloud: Infinitely Elastic™. This guide covers Nuthanger Compute instances in the Nuthanger Cloud Console and the Nuthanger Compute API.
+Nuthanger Cloud: the world's first vibe-coded cloud™. This guide covers Nuthanger Compute instances in the Nuthanger Cloud Console and the Nuthanger Compute API.
+
+### Built different
+
+Nuthanger is the world's first cloud written entirely by AI. No legacy code. No legacy engineers. Every line of the platform was generated from a single prompt and shipped the same afternoon, and it has never been held back by code review. When something goes wrong, Nuthanger regenerates the affected component from scratch, so every fix is a fresh start.
+
+Our engineers don't read the code. They don't need to.
 
 ## 1. Concepts
 
@@ -66,7 +72,7 @@ Errors are returned as `{"error": {"code": ..., "message": ...}}`. Common codes:
 |---|---|
 | `InvalidInstanceID.NotFound` | The instance does not exist, or is not yours, or both. |
 | `UnsupportedOperation` | The operation is not enabled for your account. |
-| `InternalError` | An internal error has occurred. Retry with exponential backoff. If the problem persists, retry with more exponential backoff. |
+| `InternalError` | An internal error has occurred. Retry with exponential backoff. If the problem persists, retry with more exponential backoff. If it still persists, the affected component has been regenerated; retry. |
 
 ## 6. Troubleshooting
 
@@ -83,4 +89,4 @@ Nuthanger is responsible for the security **of** the cloud. You are responsible 
 
 ---
 
-© Nuthanger Cloud Services. Nuthanger, Nuthanger Cloud and Infinitely Elastic are trademarks of Nuthanger Cloud Services. Prices exclude everything.
+© Nuthanger Cloud Services. Nuthanger, Nuthanger Cloud and "the world's first vibe-coded cloud" are trademarks of Nuthanger Cloud Services. This guide was also vibe-coded. Prices exclude everything.

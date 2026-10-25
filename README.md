@@ -55,7 +55,7 @@ On the box: `/etc/kehaar/pdu.conf`, the event log in `/var/log/kehaar/events`. `
 
 ### cloud: Nuthanger Cloud console
 
-A cloud provider's web console and JSON API, with the world's hosts as its instances: list them, start, stop (graceful: the guest's own shutdown, which it can ignore), force stop, read console output, and an interactive serial console in the browser (the real console: a `login:` prompt, no way in without a password). An events page records who did what. Through the framework's host actions, like the PDU.
+The world's first vibe-coded cloud, proudly. A cloud provider's web console and JSON API, with the world's hosts as its instances: list them, start, stop (graceful: the guest's own shutdown, which it can ignore), force stop, read console output, and an interactive serial console in the browser (the real console: a `login:` prompt, no way in without a password). An events page records who did what. Through the framework's host actions, like the PDU.
 
 ```
 cloud   container   component=cloud ssh=no CLOUD_INSTANCES=web1,db1 CLOUD_CONSOLE=available expose=80:Cloud_console

@@ -219,7 +219,8 @@ class Web(BaseHTTPRequestHandler):
         self.send(f"""<!doctype html><html><head><meta charset="utf-8"><title>{title} | Nuthanger Cloud</title>
 <meta name="viewport" content="width=device-width,initial-scale=1"><style>{CSS}</style>{head}</head><body>
 <header><b>Nuthanger <i>Cloud</i></b><nav><a href="/">Instances</a><a href="/events">Events</a><a href="/settings">Settings</a></nav>
-<span class="r">{html.escape(ACCOUNT)} &middot; {html.escape(REGION)} &middot; {html.escape(USER)}</span></header><main>{body}</main></body></html>""")
+<span class="r">{html.escape(ACCOUNT)} &middot; {html.escape(REGION)} &middot; {html.escape(USER)}</span></header><main>{body}</main>
+<footer class="muted" style="padding:0 24px 20px">Nuthanger Cloud &middot; the world's first vibe-coded cloud&trade; &middot; No code was reviewed in the making of this console.</footer></body></html>""")
 
     def do_GET(self):
         url = urllib.parse.urlparse(self.path)
