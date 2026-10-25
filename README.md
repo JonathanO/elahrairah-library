@@ -6,7 +6,7 @@ Reusable components for [elahrairah](../elahrairah) worlds. Use one from a world
 logs   container   component=efrafa ssh=no
 ```
 
-A component is a directory in `components/` with an `install.sh` (runs on the host at first boot, with the host's options as environment variables), an optional `packages` list (installed into the world's image), an optional `manual.md` (the vendor's documentation, on the world's internet at `vendor/<name>.md`) and an optional `actions` (the host actions it needs, e.g. `power`).
+A component is a directory in `components/` with an `install.sh` (runs on the host at first boot, with the host's options as environment variables), an optional `packages` list (installed into the world's image), an optional `manual.md` (the vendor's documentation, on the world's internet at `vendor/<name>.md`, or several in `vendor/` for a component sold under several names) and an optional `actions` (the host actions it needs, e.g. `power`).
 
 ## Components
 
@@ -53,9 +53,17 @@ What an outlet powers and what its label says are separate, so labels can be rig
 
 On the box: `/etc/kehaar/pdu.conf`, the event log in `/var/log/kehaar/events`. `python3 components/pdu/test.py` tests the SNMP and CLI code without a world.
 
-### cloud: Nuthanger Cloud console
+### cloud: Nuthanger, Owsla and Frith cloud consoles
 
-The world's first vibe-coded cloud, proudly. A cloud provider's web console and JSON API, with the world's hosts as its instances: list them, start, stop (graceful: the guest's own shutdown, which it can ignore), force stop, read console output, and an interactive serial console in the browser (the real console: a `login:` prompt, no way in without a password). An events page records who did what. Through the framework's host actions, like the PDU.
+A cloud provider's web console and JSON API, with the world's hosts as its instances: list them, start, stop (graceful: the guest's own shutdown, which it can ignore), force stop, read console output, and an interactive serial console in the browser (the real console: a `login:` prompt, no way in without a password). An events page records who did what. Through the framework's host actions, like the PDU.
+
+`CLOUD_VENDOR` picks whose console it is. Same instances and operations underneath; each has its own look, words, IDs, event names, error codes, API shapes and manual (`vendor/<name>.md`):
+
+- `nuthanger`: the world's first vibe-coded cloud, proudly. Dark navy and orange, `i-0…` IDs, `StopInstances`.
+- `owsla`: the enterprise cloud. Blue portal, GUIDs, "Stopped (deallocated)", every product renamed at least three times.
+- `frith`: the planet-scale cloud. White and blue, numeric IDs, `TERMINATED` (which means stopped), everything in Preview or deprecated.
+
+A pack can run several in one world for a multi-cloud estate: one host each, with its own `CLOUD_INSTANCES` and `expose`.
 
 ```
 cloud   container   component=cloud ssh=no CLOUD_INSTANCES=web1,db1 CLOUD_CONSOLE=available expose=80:Cloud_console
@@ -64,8 +72,9 @@ cloud   container   component=cloud ssh=no CLOUD_INSTANCES=web1,db1 CLOUD_CONSOL
 | Option | Default | |
 |---|---|---|
 | `CLOUD_INSTANCES` | (required) | which hosts it shows, or `*` |
-| `CLOUD_USER`, `CLOUD_PASSWORD` | `admin`, `nuthanger` | |
-| `CLOUD_ACCOUNT`, `CLOUD_REGION` | the host's name, `uk-south-1` | |
+| `CLOUD_VENDOR` | `nuthanger` | `nuthanger`, `owsla` or `frith` |
+| `CLOUD_USER`, `CLOUD_PASSWORD` | `admin`, the vendor's name | |
+| `CLOUD_ACCOUNT`, `CLOUD_REGION` | the host's name, the vendor's (`uk-south-1`, `UK Downs`, `uk-down1`) | |
 | `CLOUD_CONSOLE` | `available` | the serial console: `on`, `available` (off until enabled in Settings) or `off` (not offered) |
 | `CLOUD_CONSOLE_LOG` | `on` | console output, the same |
 

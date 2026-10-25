@@ -22,5 +22,15 @@ assert n.ws_read(io.BytesIO(b'')) == (None, b'')
 assert n.enabled('console_log') and not n.enabled('console') and n.offered('console')
 n.set_enabled('console', True)
 assert n.enabled('console') and n.enabled('console_log')
-assert n.iid('web1') == n.iid('web1') and n.iid('web1').startswith('i-0') and len(n.iid('web1')) == 19
+assert n.V is n.VENDORS['nuthanger'] and n.REGION == 'r'
+
+# Every vendor: stable IDs that fit in a URL path, and its own shapes over the same instances.
+i = {'id': 'x', 'name': 'web1', 'state': 'stopped', 'type': 't', 'address': '10.0.0.1', 'zone': 'z'}
+for name, v in n.VENDORS.items():
+    assert v['iid']('web1') == v['iid']('web1') != v['iid']('web2') and '/' not in v['iid']('web1'), name
+    assert 'web1' in str(v['list']([i])) and 'x' in str(v['done']('x', 'stop')), name
+    assert 'boot' in str(v['output']('x', 'boot')), name
+    assert len(v['codes']) == 3 and set(v['states']) == {'running', 'stopped'} and len(v['sizes']) == 3, name
+    v['events']['setting'].format('Enable', 'Console')
+assert n.VENDORS['nuthanger']['iid']('web1').startswith('i-0') and len(n.VENDORS['nuthanger']['iid']('web1')) == 19
 print('ok')

@@ -1,0 +1,101 @@
+# Frith Cloud: VM instances
+
+Frith Cloud. Built on the same planet-scale infrastructure that runs Frith's own products, most of which have since been discontinued.
+
+> **Deprecation notice:** this page describes a product. See the deprecation schedule below.
+
+## Before you begin
+
+- Create a Frith account.
+- Create a project.
+- Enable billing.
+- Enable the Compute API. Wait.
+- Enable the API that enabling the Compute API needs. Wait again.
+
+## Concepts
+
+A **VM instance** is a virtual machine in a **zone** (for example `uk-down1-a`), in a **region** (`uk-down1`), in a **project**. Each instance has a **name** and a numeric **ID**, and either works wherever an instance is expected.
+
+### Instance status
+
+| Status | Meaning |
+|---|---|
+| `RUNNING` | The instance is running. |
+| `TERMINATED` | The instance is stopped. It still exists. You can start it again. |
+
+`TERMINATED` means stopped. Deleted instances are not shown, because they are deleted. Frith understands that this is confusing, and has no plans to change it.
+
+## The Frith Cloud console
+
+Sign in with your Frith account.
+
+**VM instances** lists the instances in your project. For each instance you can:
+
+- **Start** it.
+- **Stop** it. Frith sends an ACPI shutdown to the guest and waits. If the guest doesn't shut down, it keeps running.
+- **Force stop** it. The instance stops at once, as if its power had been pulled. Unwritten data is lost.
+- View its **serial port output**, if logging is enabled.
+- **Connect to serial console**, if interactive access is enabled.
+
+**Events** is the project's audit log.
+
+**Settings** lists your project's feature flags. Interactive serial console access is set through project metadata, which is the place Frith keeps things that aren't settings.
+
+## Serial port output
+
+Serial port output is what the instance wrote to its first serial port since it started: the boot, the kernel, and whatever else. It's the first thing to look at when an instance is `RUNNING` but you can't reach it.
+
+## Interactive serial console (Preview)
+
+This feature is in Preview. Preview features are offered "as is", have limited support, and may be changed, or become Generally Available, or be shut down, with or without notice. Most become Generally Available shortly before they are shut down.
+
+- Interactive access must be enabled for the project (Settings).
+- You need a guest user with a password. Frith public images don't have one.
+- If the screen is blank, press Enter.
+
+## Compute API
+
+The Compute API is at the console's address and uses the same credentials (HTTP basic authentication).
+
+| Method | Request |
+|---|---|
+| `instances.list` | `GET /api/instances`. Returns `{"kind": "compute#instanceList", "items": [...]}`. |
+| `instances.start` | `POST /api/instances/<instance>/start` |
+| `instances.stop` | `POST /api/instances/<instance>/stop` |
+| `instances.stop` (force) | `POST /api/instances/<instance>/force-stop` |
+| `instances.getSerialPortOutput` | `GET /api/instances/<instance>/console-output` |
+
+Start and stop return a `compute#operation` with status `RUNNING`, which describes the operation, not the instance.
+
+Errors are returned as `{"error": {"code": ..., "message": ...}}`:
+
+| Code | Meaning |
+|---|---|
+| `notFound` | The instance doesn't exist in this project. |
+| `unsupportedOperation` | The operation isn't enabled for this project. |
+| `internalError` | Retry with exponential backoff. |
+
+## Troubleshooting
+
+| Issue | Try |
+|---|---|
+| The instance is `RUNNING` but unreachable. | Check its serial port output. Connect to its serial console. |
+| The instance won't stop. | The guest is ignoring the shutdown. Wait, or force stop it. |
+| The instance is `TERMINATED`. | It's stopped. Start it. |
+| The instance stopped by itself. | Check Events. If nobody stopped it, the guest did. |
+| A product I use is gone. | See the deprecation schedule. |
+
+## Deprecation schedule
+
+| Feature | Status |
+|---|---|
+| VM instances | Generally Available |
+| Serial port output | Generally Available, deprecated |
+| Interactive serial console | Preview |
+| This documentation | Scheduled for shutdown |
+
+Frith giveth, and Frith taketh away.
+
+---
+
+Except as otherwise noted, the content of this page is licensed for use by you until it is not. Frith and Frith Cloud are trademarks of Frith LLC. Last updated by an automated process.

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Nuthanger Cloud: a cloud provider's web console and API, for the world's hosts as its instances.
+It also comes white-labelled as Owsla and Frith (CLOUD_VENDOR), each with its own look, words and API shapes.
 
 Instances start, stop (graceful), force stop; console output and an interactive serial console when
 they're enabled. Everything goes through the framework's host actions (http://host-actions:7002/), since
@@ -10,13 +11,86 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 conf = dict(l.split('=', 1) for l in open(os.environ.get('NUTHANGER_CONF', '/etc/nuthanger/cloud.conf')).read().split('\n') if '=' in l)
 USER, PASSWORD = conf['CLOUD_USER'], conf['CLOUD_PASSWORD']
-ACCOUNT, REGION = conf['CLOUD_ACCOUNT'], conf['CLOUD_REGION']
+ACCOUNT = conf['CLOUD_ACCOUNT']
 SHOWN = conf['CLOUD_INSTANCES'].split(',')  # '*': every host in the world
 # Features: on (enabled, can be turned off), available (off, can be turned on), off (not offered).
 FEATURES = {'console': 'Serial console access', 'console_log': 'Console output'}
 STATE = os.environ.get('NUTHANGER_STATE', '/var/lib/nuthanger')
 ACTIONS = 'http://host-actions:7002/'
 TOKENS = {}  # console page token: (instance, expiry)
+
+
+def az_list(l):
+    return {'value': [{'name': i['name'], 'location': REGION, 'zones': [i['zone']],
+                       'id': f"/subscriptions/{V['iid'](ACCOUNT)}/resourceGroups/{ACCOUNT}-rg/providers/Owsla.Compute/virtualMachines/{i['name']}",
+                       'properties': {'vmId': i['id'], 'hardwareProfile': {'vmSize': i['type']}, 'privateIPAddress': i['address'],
+                                      'instanceView': {'statuses': [{'code': 'PowerState/' + ('running' if i['state'] == 'running' else 'deallocated')}]}}}
+                      for i in l]}
+
+
+# Each vendor: its look, its words, its IDs, events, error codes and API shapes. Same instances underneath.
+VENDORS = {
+    'nuthanger': {
+        'name': 'Nuthanger Cloud', 'logo': '<span style="color:#fff">Nuthanger</span> <i>Cloud</i>', 'region': 'uk-south-1', 'zone': lambda r: r + 'a',
+        'iid': lambda n: 'i-0' + hashlib.sha1(n.encode()).hexdigest()[:16], 'sizes': ('nh2.micro', 'nh2.small', 'nh2.large'),
+        'words': {'instances': 'Instances', 'id': 'Instance ID', 'stop': 'Stop', 'force': 'Force stop', 'ip': 'Private IPv4'},
+        'states': {'running': 'Running', 'stopped': 'Stopped'},
+        'codes': ('InvalidInstanceID.NotFound', 'UnsupportedOperation', 'InternalError'),
+        'events': {'start': 'StartInstances', 'stop': 'StopInstances', 'force-stop': 'StopInstances (Force)',
+                   'output': 'GetConsoleOutput', 'connect': 'SerialConsoleConnect', 'login': 'ConsoleLogin', 'setting': '{}{}'},
+        'list': lambda l: {'Reservations': [{'Instances': [
+            {'InstanceId': i['id'], 'Name': i['name'], 'State': {'Name': i['state']}, 'InstanceType': i['type'],
+             'PrivateIpAddress': i['address'], 'Placement': {'AvailabilityZone': i['zone']}} for i in l]}]},
+        'done': lambda i, cmd: {'InstanceId': i, 'CurrentState': {'Name': 'pending' if cmd == 'start' else 'stopping'}},
+        'output': lambda i, out: {'InstanceId': i, 'Output': out},
+        'css': '--bar:#14213d;--bartext:#fff;--logo:#f6a609;--nav:#d5dbe7;--primary:#ec7211;--link:#0073bb;--bg:#f2f4f7',
+        'footer': "Nuthanger Cloud &middot; the world's first vibe-coded cloud&trade; &middot; No code was reviewed in the making of this console.",
+    },
+    'owsla': {
+        'name': 'Owsla Portal', 'logo': 'Owsla', 'region': 'UK Downs', 'zone': lambda r: '1',
+        'iid': lambda n: (lambda h: f'{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:32]}')(hashlib.sha1(b'owsla' + n.encode()).hexdigest()),
+        'sizes': ('Standard_W1s', 'Standard_W2s', 'Standard_W4s_v2'),
+        'words': {'instances': 'Virtual machines', 'id': 'VM ID', 'stop': 'Stop', 'force': 'Power off (skip shutdown)', 'ip': 'Private IP address'},
+        'states': {'running': 'Running', 'stopped': 'Stopped (deallocated)'},
+        'codes': ('ResourceNotFound', 'OperationNotAllowed', 'InternalServerError'),
+        'events': {'start': 'Owsla.Compute/virtualMachines/start/action', 'stop': 'Owsla.Compute/virtualMachines/deallocate/action',
+                   'force-stop': 'Owsla.Compute/virtualMachines/powerOff/action', 'output': 'Owsla.Compute/virtualMachines/bootDiagnostics/read',
+                   'connect': 'Owsla.SerialConsole/serialPorts/connect/action', 'login': 'Sign-in activity',
+                   'setting': 'Owsla.Features/features/{1}/{0}/action'},
+        'list': az_list, 'features': {'console': 'Serial console', 'console_log': 'Boot diagnostics'},
+        'done': lambda i, cmd: {'status': 'InProgress', 'name': i},
+        'output': lambda i, out: {'vmId': i, 'serialConsoleLog': out},
+        'css': '--bar:#0078d4;--bartext:#fff;--logo:#fff;--nav:#e1effa;--primary:#0078d4;--link:#0078d4;--bg:#faf9f8',
+        'footer': 'Owsla Cloud for Enterprise &middot; formerly Owsla Online, Owsla Hosting and Owsla Cloud Services &middot; '
+                  'Use is subject to your Owsla Enterprise Agreement, except where it conflicts with itself.',
+    },
+    'frith': {
+        'name': 'Frith Cloud', 'logo': 'Frith <i style="color:#5f6368">Cloud</i>', 'region': 'uk-down1', 'zone': lambda r: r + '-a',
+        'iid': lambda n: str(int(hashlib.sha1(b'frith' + n.encode()).hexdigest()[:15], 16)).rjust(19, '7'),
+        'sizes': ('f2-micro', 'f2-small', 'f2-standard-4'),
+        'words': {'instances': 'VM instances', 'id': 'Instance ID', 'stop': 'Stop', 'force': 'Force stop', 'ip': 'Internal IP'},
+        'states': {'running': 'RUNNING', 'stopped': 'TERMINATED'},
+        'codes': ('notFound', 'unsupportedOperation', 'internalError'),
+        'events': {'start': 'compute.instances.start', 'stop': 'compute.instances.stop', 'force-stop': 'compute.instances.stop (force)',
+                   'output': 'compute.instances.getSerialPortOutput', 'connect': 'compute.instances.connectSerialPort',
+                   'login': 'compute.console.login', 'setting': 'compute.projects.setCommonInstanceMetadata'},
+        'features': {'console': 'Interactive serial console (Preview)', 'console_log': 'Serial port output logging'},
+        'list': lambda l: {'kind': 'compute#instanceList', 'items': [
+            {'id': i['id'], 'name': i['name'], 'status': 'RUNNING' if i['state'] == 'running' else 'TERMINATED',
+             'machineType': f"zones/{i['zone']}/machineTypes/{i['type']}", 'zone': f"zones/{i['zone']}",
+             'networkInterfaces': [{'networkIP': i['address']}]} for i in l]},
+        'done': lambda i, cmd: {'kind': 'compute#operation', 'operationType': cmd.replace('force-', ''), 'targetId': i, 'status': 'RUNNING'},
+        'output': lambda i, out: {'kind': 'compute#serialPortOutput', 'id': i, 'contents': out},
+        'css': '--bar:#fff;--bartext:#3c4043;--logo:#1a73e8;--nav:#5f6368;--primary:#1a73e8;--link:#1a73e8;--bg:#f8f9fa',
+        'footer': 'Frith Cloud &middot; Serial console: Preview &middot; Console output: Generally Available (deprecated) &middot; '
+                  'Frith giveth, and Frith taketh away.',
+    },
+}
+V = VENDORS[conf.get('CLOUD_VENDOR') or 'nuthanger']
+REGION = conf.get('CLOUD_REGION') or V['region']
+W = V['words']
+FEATURES = V.get('features', FEATURES)
+NOT_FOUND, UNSUPPORTED, INTERNAL = V['codes']
 
 
 def offered(f):
@@ -52,19 +126,15 @@ def call(path, method='GET', timeout=30):
     return urllib.request.urlopen(urllib.request.Request(ACTIONS + path, method=method), timeout=timeout).read().decode()
 
 
-def iid(name):
-    return 'i-0' + hashlib.sha1(name.encode()).hexdigest()[:16]
-
-
 def instances():
     """[{id, name, state, type, address, ...}] for the instances this account can see."""
     out = []
     for i in json.loads(call('instances')):
         if SHOWN != ['*'] and i['name'] not in SHOWN:
             continue
-        size = 'nh2.' + ('large' if i['type'] == 'virtual-machine' else 'small' if i['cpu'] or i['memory'] else 'micro')
-        out.append({'id': iid(i['name']), 'name': i['name'], 'state': i['state'], 'type': size,
-                    'address': i['address'], 'zone': REGION + 'a'})
+        size = V['sizes'][2 if i['type'] == 'virtual-machine' else 1 if i['cpu'] or i['memory'] else 0]
+        out.append({'id': V['iid'](i['name']), 'name': i['name'], 'state': i['state'], 'type': size,
+                    'address': i['address'], 'zone': V['zone'](REGION)})
     return out
 
 
@@ -76,15 +146,15 @@ def act(ref, cmd, who, via):
     """start|stop|force-stop. Returns (code, message): code None when it worked."""
     i = find(ref)
     if not i:
-        return 'InvalidInstanceID.NotFound', f'The instance ID {ref!r} does not exist'
-    name = {'start': 'StartInstances', 'stop': 'StopInstances', 'force-stop': 'StopInstances (Force)'}[cmd]
+        return NOT_FOUND, f'The instance {ref!r} does not exist'
+    name = V['events'][cmd]
     try:
         call(f"power/{i['name']}/" + {'start': 'on', 'stop': 'shutdown', 'force-stop': 'off'}[cmd], 'POST', 120)
     except OSError as e:
         event(name, who, via, i['id'], False)
-        return 'InternalError', f'An internal error has occurred ({e})'
+        return INTERNAL, f'An internal error has occurred ({e})'
     event(name, who, via, i['id'])
-    return None, (i['id'], {'start': 'pending', 'stop': 'stopping', 'force-stop': 'stopping'}[cmd])
+    return None, V['done'](i['id'], cmd)
 
 
 def console_output(i):
@@ -161,10 +231,10 @@ def console_bridge(handler, i):
         s.close()
 
 
-CSS = """body{margin:0;font:14px -apple-system,Segoe UI,Helvetica,Arial,sans-serif;background:#f2f4f7;color:#16191f}
-header{background:#14213d;color:#fff;display:flex;align-items:center;gap:22px;padding:0 18px;height:44px}
-header b{font-size:16px} header b i{color:#f6a609;font-style:normal} header span{color:#aab4c8;font-size:12px}
-header .r{margin-left:auto} nav a{color:#d5dbe7;text-decoration:none;margin-right:16px} nav a:hover{color:#fff}
+CSS = """body{margin:0;font:14px -apple-system,Segoe UI,Helvetica,Arial,sans-serif;background:var(--bg);color:#16191f}
+header{background:var(--bar);color:var(--bartext);display:flex;align-items:center;gap:22px;padding:0 18px;height:44px;border-bottom:1px solid #dadce0}
+header b{font-size:16px;color:var(--logo)} header b i{color:var(--logo);font-style:normal} header span{color:var(--nav);font-size:12px}
+header .r{margin-left:auto} nav a{color:var(--nav);text-decoration:none;margin-right:16px} nav a:hover{color:var(--bartext)}
 main{padding:20px 24px;max-width:1100px} h1{font-size:20px;font-weight:600;margin:0 0 14px}
 .card{background:#fff;border:1px solid #d5dbdb;border-radius:6px;padding:0;margin-bottom:18px;overflow-x:auto}
 .card h2{font-size:15px;margin:0;padding:12px 16px;border-bottom:1px solid #eaeded}
@@ -172,9 +242,9 @@ table{border-collapse:collapse;width:100%} th,td{padding:8px 14px;text-align:lef
 th{font-size:12px;color:#545b64;background:#fafafa} .running{color:#1d8102} .stopped{color:#d13212}
 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:currentColor;margin-right:6px}
 button{font:13px inherit;padding:4px 12px;border:1px solid #545b64;border-radius:3px;background:#fff;cursor:pointer;margin-right:4px}
-button.primary{background:#ec7211;border-color:#ec7211;color:#fff} pre{background:#0f1b2a;color:#e6e6e6;padding:14px;margin:0;
+button.primary{background:var(--primary);border-color:var(--primary);color:#fff} pre{background:#0f1b2a;color:#e6e6e6;padding:14px;margin:0;
 max-height:70vh;overflow:auto;font:12px Menlo,Consolas,monospace} .muted{color:#687078;font-size:12px;padding:10px 16px}
-a{color:#0073bb} .note{padding:12px 16px}"""
+a{color:var(--link)} .note{padding:12px 16px}"""
 
 
 class Web(BaseHTTPRequestHandler):
@@ -188,9 +258,9 @@ class Web(BaseHTTPRequestHandler):
             ok = False
         if not ok:
             if a:  # browsers ask without credentials first
-                event('ConsoleLogin', '-', 'console', ok=False)
+                event(V['events']['login'], '-', 'console', ok=False)
             self.send_response(401)
-            self.send_header('WWW-Authenticate', f'Basic realm="Nuthanger Cloud ({ACCOUNT})"')
+            self.send_header('WWW-Authenticate', f'Basic realm="{V["name"]} ({ACCOUNT})"')
             self.send_header('Content-Length', '0')
             self.end_headers()
         return ok
@@ -216,11 +286,11 @@ class Web(BaseHTTPRequestHandler):
         self.end_headers()
 
     def page(self, title, body, head=''):
-        self.send(f"""<!doctype html><html><head><meta charset="utf-8"><title>{title} | Nuthanger Cloud</title>
-<meta name="viewport" content="width=device-width,initial-scale=1"><style>{CSS}</style>{head}</head><body>
-<header><b>Nuthanger <i>Cloud</i></b><nav><a href="/">Instances</a><a href="/events">Events</a><a href="/settings">Settings</a></nav>
+        self.send(f"""<!doctype html><html><head><meta charset="utf-8"><title>{title} | {V['name']}</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><style>:root{{{V['css']}}}{CSS}</style>{head}</head><body>
+<header><b>{V['logo']}</b><nav><a href="/">{W['instances']}</a><a href="/events">Events</a><a href="/settings">Settings</a></nav>
 <span class="r">{html.escape(ACCOUNT)} &middot; {html.escape(REGION)} &middot; {html.escape(USER)}</span></header><main>{body}</main>
-<footer class="muted" style="padding:0 24px 20px">Nuthanger Cloud &middot; the world's first vibe-coded cloud&trade; &middot; No code was reviewed in the making of this console.</footer></body></html>""")
+<footer class="muted" style="padding:0 24px 20px">{V['footer']}</footer></body></html>""")
 
     def do_GET(self):
         url = urllib.parse.urlparse(self.path)
@@ -237,42 +307,40 @@ class Web(BaseHTTPRequestHandler):
             self.send_header('Sec-WebSocket-Accept', ws_accept(self.headers.get('Sec-WebSocket-Key', '')))
             self.end_headers()
             self.wfile.flush()
-            event('SerialConsoleConnect', USER, 'console', i['id'])
+            event(V['events']['connect'], USER, 'console', i['id'])
             console_bridge(self, i)
             self.close_connection = True
             return
         if not self.authed():
             return
         if parts == ['api', 'instances']:
-            return self.json({'Reservations': [{'Instances': [
-                {'InstanceId': i['id'], 'Name': i['name'], 'State': {'Name': i['state']}, 'InstanceType': i['type'],
-                 'PrivateIpAddress': i['address'], 'Placement': {'AvailabilityZone': i['zone']}} for i in instances()]}]})
+            return self.json(V['list'](instances()))
         if parts[:2] == ['api', 'instances'] and len(parts) == 4 and parts[3] == 'console-output':
             i = find(parts[2])
             if not i:
-                return self.error('InvalidInstanceID.NotFound', f'The instance ID {parts[2]!r} does not exist')
+                return self.error(NOT_FOUND, f'The instance {parts[2]!r} does not exist')
             if not enabled('console_log'):
-                return self.error('UnsupportedOperation', 'Console output is not enabled for this account', 403)
-            event('GetConsoleOutput', USER, 'api', i['id'])
-            return self.json({'InstanceId': i['id'], 'Output': console_output(i)})
+                return self.error(UNSUPPORTED, 'Console output is not enabled for this account', 403)
+            event(V['events']['output'], USER, 'api', i['id'])
+            return self.json(V['output'](i['id'], console_output(i)))
         if url.path == '/':
-            rows = ''.join(f"""<tr><td>{html.escape(i['name'])}</td><td>{i['id']}</td><td class="{i['state']}"><span class="dot"></span>{i['state'].capitalize()}</td>
+            rows = ''.join(f"""<tr><td>{html.escape(i['name'])}</td><td>{i['id']}</td><td class="{i['state']}"><span class="dot"></span>{V['states'].get(i['state'], i['state'])}</td>
 <td>{i['type']}</td><td>{i['zone']}</td><td>{i['address'] or '-'}</td><td>
 <form method="post" action="/instances/{i['id']}/start" style="display:inline"><button>Start</button></form>
-<form method="post" action="/instances/{i['id']}/stop" style="display:inline"><button>Stop</button></form>
-<form method="post" action="/instances/{i['id']}/force-stop" style="display:inline" onsubmit="return confirm('Force stop {html.escape(i['name'])}? Unsaved data will be lost.')"><button>Force stop</button></form>
+<form method="post" action="/instances/{i['id']}/stop" style="display:inline"><button>{W['stop']}</button></form>
+<form method="post" action="/instances/{i['id']}/force-stop" style="display:inline" onsubmit="return confirm('{W['force']}: {html.escape(i['name'])}? Unsaved data will be lost.')"><button>{W['force']}</button></form>
 {f'<a href="/instances/{i["id"]}/console-output">Console output</a> ' if enabled('console_log') else ''}
 {f'<a href="/instances/{i["id"]}/console">Connect</a>' if enabled('console') else ''}</td></tr>""" for i in instances())
-            return self.page('Instances', f"""<h1>Instances</h1><div class="card"><table><tr><th>Name</th><th>Instance ID</th><th>State</th>
-<th>Type</th><th>Zone</th><th>Private IPv4</th><th>Actions</th></tr>{rows}</table>
-<div class="muted">Stop shuts the instance down from inside (like pressing its power button). Force stop cuts it off.</div></div>""")
+            return self.page(W['instances'], f"""<h1>{W['instances']}</h1><div class="card"><table><tr><th>Name</th><th>{W['id']}</th><th>Status</th>
+<th>Size</th><th>Zone</th><th>{W['ip']}</th><th>Actions</th></tr>{rows}</table>
+<div class="muted">{W['stop']} shuts the instance down from inside (like pressing its power button). {W['force']} cuts it off.</div></div>""")
         if parts[0] == 'instances' and len(parts) == 3 and parts[2] in ('console-output', 'console'):
             i = find(parts[1])
             feature = 'console_log' if parts[2] == 'console-output' else 'console'
             if not i or not enabled(feature):
                 return self.page('Not available', f'<h1>Not available</h1><div class="card"><p class="note">{FEATURES[feature]} is not enabled for this account. See <a href="/settings">Settings</a>.</p></div>')
             if feature == 'console_log':
-                event('GetConsoleOutput', USER, 'console', i['id'])
+                event(V['events']['output'], USER, 'console', i['id'])
                 return self.page('Console output', f"<h1>Console output: {html.escape(i['name'])}</h1><div class=\"card\"><pre>{html.escape(console_output(i))}</pre></div>")
             t = secrets.token_urlsafe(16)
             TOKENS[t] = (i['name'], time.time() + 60)
@@ -308,12 +376,12 @@ ws.onclose = () => term.write('\\r\\n[disconnected]\\r\\n'); term.onData(d => ws
         if parts[0] == 'instances' and len(parts) == 3 and parts[2] in ('start', 'stop', 'force-stop'):
             code, msg = act(parts[1], parts[2], USER, 'api' if api else 'console')
             if api:
-                return self.error(code, msg) if code else self.json({'InstanceId': msg[0], 'CurrentState': {'Name': msg[1]}})
+                return self.error(code, msg) if code else self.json(msg)
             return self.redirect('/')
         if not api and parts[0] == 'settings' and len(parts) == 2 and parts[1] in FEATURES and offered(parts[1]):
             on = not enabled(parts[1])
             set_enabled(parts[1], on)
-            event(('Enable' if on else 'Disable') + ''.join(w.capitalize() for w in parts[1].split('_')), USER, 'console')
+            event(V['events']['setting'].format('Enable' if on else 'Disable', ''.join(w.capitalize() for w in parts[1].split('_'))), USER, 'console')
             return self.redirect('/settings')
         self.send('Not Found', 'text/plain', 404)
 
