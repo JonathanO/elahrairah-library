@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Nuthanger Cloud: a cloud provider's web console and API, for the world's hosts as its instances.
-It also comes white-labelled as Myxomatosis and Frith (CLOUD_VENDOR), each with its own look, words and API shapes.
+It also comes white-labelled as Myxomatosis and Silverweed (CLOUD_VENDOR), each with its own look, words and API shapes.
 
 Instances start, stop (graceful), force stop; console output and an interactive serial console when
 they're enabled. With CLOUD_K8S, a managed Kubernetes cluster: that control plane host is hidden from the
@@ -71,9 +71,9 @@ VENDORS = {
         'footer': 'Myxomatosis Cloud for Enterprise &middot; formerly Myxomatosis Online, Myxomatosis Hosting and Myxomatosis Cloud Services &middot; '
                   'Use is subject to your Myxomatosis Enterprise Agreement, except where it conflicts with itself. Once you\'re in, you\'re in.',
     },
-    'frith': {
-        'name': 'Frith Cloud', 'logo': 'Frith <i style="color:#5f6368">Cloud</i>', 'region': 'uk-down1', 'zone': lambda r: r + '-a',
-        'iid': lambda n: str(int(hashlib.sha1(b'frith' + n.encode()).hexdigest()[:15], 16)).rjust(19, '7'),
+    'silverweed': {
+        'name': 'Silverweed Cloud', 'logo': 'Silverweed <i style="color:#5f6368">Cloud</i>', 'region': 'uk-down1', 'zone': lambda r: r + '-a',
+        'iid': lambda n: str(int(hashlib.sha1(b'silverweed' + n.encode()).hexdigest()[:15], 16)).rjust(19, '7'),
         'sizes': ('f2-micro', 'f2-small', 'f2-standard-4'),
         'words': {'instances': 'VM instances', 'id': 'Instance ID', 'stop': 'Stop', 'force': 'Force stop', 'ip': 'Internal IP',
                   'k8s': 'Kubernetes Engine'},
@@ -91,8 +91,8 @@ VENDORS = {
         'done': lambda i, cmd: {'kind': 'compute#operation', 'operationType': cmd.replace('force-', ''), 'targetId': i, 'status': 'RUNNING'},
         'output': lambda i, out: {'kind': 'compute#serialPortOutput', 'id': i, 'contents': out},
         'css': '--bar:#fff;--bartext:#3c4043;--logo:#1a73e8;--nav:#5f6368;--primary:#1a73e8;--link:#1a73e8;--bg:#f8f9fa',
-        'footer': 'Frith Cloud &middot; Serial console: Preview &middot; Console output: Generally Available (deprecated) &middot; '
-                  'Frith giveth, and Frith taketh away.',
+        'footer': 'Silverweed Cloud &middot; Serial console: Preview &middot; Console output: Generally Available (deprecated) &middot; '
+                  'Elegant in theory.',
     },
 }
 V = VENDORS[conf.get('CLOUD_VENDOR') or 'nuthanger']
