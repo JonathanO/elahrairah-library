@@ -2,7 +2,7 @@
 # Install the Nuthanger Cloud console (web UI and JSON API on port 80) on this host. Use ssh=no.
 # Its instances are the world's hosts. Options (environment):
 #   CLOUD_INSTANCES        which hosts it shows, comma-separated, or * for all (required)
-#   CLOUD_VENDOR           nuthanger, owsla or frith: whose console it is, default nuthanger
+#   CLOUD_VENDOR           nuthanger, myxomatosis or frith: whose console it is, default nuthanger
 #   CLOUD_USER, CLOUD_PASSWORD   default admin / the vendor's name
 #   CLOUD_ACCOUNT          default: the host's name
 #   CLOUD_REGION           default: the vendor's
@@ -15,7 +15,7 @@
 set -eu
 cd "$(dirname "$0")"
 : "${CLOUD_INSTANCES:?CLOUD_INSTANCES says which hosts the console shows}"
-case ${CLOUD_VENDOR:-nuthanger} in nuthanger|owsla|frith) ;; *) echo "CLOUD_VENDOR is nuthanger, owsla or frith" >&2; exit 1 ;; esac
+case ${CLOUD_VENDOR:-nuthanger} in nuthanger|myxomatosis|frith) ;; *) echo "CLOUD_VENDOR is nuthanger, myxomatosis or frith" >&2; exit 1 ;; esac
 mkdir -p /etc/nuthanger
 cat > /etc/nuthanger/cloud.conf <<CONF
 CLOUD_INSTANCES=$CLOUD_INSTANCES

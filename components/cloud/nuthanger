@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Nuthanger Cloud: a cloud provider's web console and API, for the world's hosts as its instances.
-It also comes white-labelled as Owsla and Frith (CLOUD_VENDOR), each with its own look, words and API shapes.
+It also comes white-labelled as Myxomatosis and Frith (CLOUD_VENDOR), each with its own look, words and API shapes.
 
 Instances start, stop (graceful), force stop; console output and an interactive serial console when
 they're enabled. With CLOUD_K8S, a managed Kubernetes cluster: that control plane host is hidden from the
@@ -25,7 +25,7 @@ TOKENS = {}  # console page token: (instance, expiry)
 
 def az_list(l):
     return {'value': [{'name': i['name'], 'location': REGION, 'zones': [i['zone']],
-                       'id': f"/subscriptions/{V['iid'](ACCOUNT)}/resourceGroups/{ACCOUNT}-rg/providers/Owsla.Compute/virtualMachines/{i['name']}",
+                       'id': f"/subscriptions/{V['iid'](ACCOUNT)}/resourceGroups/{ACCOUNT}-rg/providers/Myxomatosis.Compute/virtualMachines/{i['name']}",
                        'properties': {'vmId': i['id'], 'hardwareProfile': {'vmSize': i['type']}, 'privateIPAddress': i['address'],
                                       'instanceView': {'statuses': [{'code': 'PowerState/' + ('running' if i['state'] == 'running' else 'deallocated')}]}}}
                       for i in l]}
@@ -51,25 +51,25 @@ VENDORS = {
         'css': '--bar:#14213d;--bartext:#fff;--logo:#f6a609;--nav:#d5dbe7;--primary:#ec7211;--link:#0073bb;--bg:#f2f4f7',
         'footer': "Nuthanger Cloud &middot; the world's first vibe-coded cloud&trade; &middot; No code was reviewed in the making of this console.",
     },
-    'owsla': {
-        'name': 'Owsla Portal', 'logo': 'Owsla', 'region': 'UK Downs', 'zone': lambda r: '1',
-        'iid': lambda n: (lambda h: f'{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:32]}')(hashlib.sha1(b'owsla' + n.encode()).hexdigest()),
+    'myxomatosis': {
+        'name': 'Myxomatosis Portal', 'logo': 'Myxomatosis', 'region': 'UK Downs', 'zone': lambda r: '1',
+        'iid': lambda n: (lambda h: f'{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:32]}')(hashlib.sha1(b'myxomatosis' + n.encode()).hexdigest()),
         'sizes': ('Standard_W1s', 'Standard_W2s', 'Standard_W4s_v2'),
         'words': {'instances': 'Virtual machines', 'id': 'VM ID', 'stop': 'Stop', 'force': 'Power off (skip shutdown)', 'ip': 'Private IP address',
                   'k8s': 'Kubernetes services'},
         'states': {'running': 'Running', 'stopped': 'Stopped (deallocated)'},
         'codes': ('ResourceNotFound', 'OperationNotAllowed', 'InternalServerError'),
-        'events': {'start': 'Owsla.Compute/virtualMachines/start/action', 'stop': 'Owsla.Compute/virtualMachines/deallocate/action',
-                   'force-stop': 'Owsla.Compute/virtualMachines/powerOff/action', 'output': 'Owsla.Compute/virtualMachines/bootDiagnostics/read',
-                   'connect': 'Owsla.SerialConsole/serialPorts/connect/action', 'login': 'Sign-in activity',
-                   'setting': 'Owsla.Features/features/{1}/{0}/action', 'logs': 'Owsla.ContainerService/managedClusters/diagnosticLogs/read'},
+        'events': {'start': 'Myxomatosis.Compute/virtualMachines/start/action', 'stop': 'Myxomatosis.Compute/virtualMachines/deallocate/action',
+                   'force-stop': 'Myxomatosis.Compute/virtualMachines/powerOff/action', 'output': 'Myxomatosis.Compute/virtualMachines/bootDiagnostics/read',
+                   'connect': 'Myxomatosis.SerialConsole/serialPorts/connect/action', 'login': 'Sign-in activity',
+                   'setting': 'Myxomatosis.Features/features/{1}/{0}/action', 'logs': 'Myxomatosis.ContainerService/managedClusters/diagnosticLogs/read'},
         'list': az_list, 'features': {'console': 'Serial console', 'console_log': 'Boot diagnostics',
                                       'k8s_logs': 'Diagnostic settings: Kubernetes control plane logs'},
         'done': lambda i, cmd: {'status': 'InProgress', 'name': i},
         'output': lambda i, out: {'vmId': i, 'serialConsoleLog': out},
         'css': '--bar:#0078d4;--bartext:#fff;--logo:#fff;--nav:#e1effa;--primary:#0078d4;--link:#0078d4;--bg:#faf9f8',
-        'footer': 'Owsla Cloud for Enterprise &middot; formerly Owsla Online, Owsla Hosting and Owsla Cloud Services &middot; '
-                  'Use is subject to your Owsla Enterprise Agreement, except where it conflicts with itself.',
+        'footer': 'Myxomatosis Cloud for Enterprise &middot; formerly Myxomatosis Online, Myxomatosis Hosting and Myxomatosis Cloud Services &middot; '
+                  'Use is subject to your Myxomatosis Enterprise Agreement, except where it conflicts with itself.',
     },
     'frith': {
         'name': 'Frith Cloud', 'logo': 'Frith <i style="color:#5f6368">Cloud</i>', 'region': 'uk-down1', 'zone': lambda r: r + '-a',
