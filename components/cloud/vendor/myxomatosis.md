@@ -99,4 +99,4 @@ In the Myxomatosis shared responsibility model, responsibility for your workload
 
 ---
 
-© Myxomatosis Corporation. Myxomatosis, Myxomatosis Portal and "Order, by Default" are trademarks of Myxomatosis Corporation. Myxomatosis is a registered trademark in all regions, and some zones. Your use of Myxomatosis is subject to the Myxomatosis Enterprise Agreement, the Myxomatosis Online Subscription Agreement and the Myxomatosis Product Terms, in that order, except where they conflict, in which case the order changes. Was this page helpful? Yes / No / It depends on your licence.
+© Myxomatosis Corporation. Myxomatosis, Myxomatosis Portal and "Spreads across your enterprise" are trademarks of Myxomatosis Corporation. Myxomatosis is a registered trademark in all regions, and some zones. Your use of Myxomatosis is subject to the Myxomatosis Enterprise Agreement, the Myxomatosis Online Subscription Agreement and the Myxomatosis Product Terms, in that order, except where they conflict, in which case the order changes. Was this page helpful? Yes / No / It depends on your licence.
