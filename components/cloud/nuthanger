@@ -69,7 +69,7 @@ VENDORS = {
         'output': lambda i, out: {'vmId': i, 'serialConsoleLog': out},
         'css': '--bar:#0078d4;--bartext:#fff;--logo:#fff;--nav:#e1effa;--primary:#0078d4;--link:#0078d4;--bg:#faf9f8',
         'footer': 'Myxomatosis Cloud for Enterprise &middot; formerly Myxomatosis Online, Myxomatosis Hosting and Myxomatosis Cloud Services &middot; '
-                  'Use is subject to your Myxomatosis Enterprise Agreement, except where it conflicts with itself.',
+                  'Use is subject to your Myxomatosis Enterprise Agreement, except where it conflicts with itself. Once you\'re in, you\'re in.',
     },
     'frith': {
         'name': 'Frith Cloud', 'logo': 'Frith <i style="color:#5f6368">Cloud</i>', 'region': 'uk-down1', 'zone': lambda r: r + '-a',
