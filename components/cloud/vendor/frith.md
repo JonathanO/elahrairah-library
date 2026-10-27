@@ -53,6 +53,17 @@ This feature is in Preview. Preview features are offered "as is", have limited s
 - You need a guest user with a password. Frith public images don't have one.
 - If the screen is blank, press Enter.
 
+## Kubernetes Engine
+
+Frith Kubernetes Engine (FKE) runs the control plane for you, on Frith's infrastructure, which is where Frith keeps things you can't see.
+
+**Kubernetes Engine** shows your cluster's name, status, version and endpoint, and the control plane's flags.
+
+- The control plane isn't a VM instance in your project and isn't a node in your cluster. You can't SSH to it.
+- Control plane flags are managed by Frith and shown read-only.
+- Control plane logs (Beta) must be enabled in Settings. Logs are then shown with each component.
+- Frith upgrades the control plane and its add-ons automatically. Release notes are published after the upgrade, when they are published.
+
 ## Compute API
 
 The Compute API is at the console's address and uses the same credentials (HTTP basic authentication).
@@ -64,6 +75,8 @@ The Compute API is at the console's address and uses the same credentials (HTTP 
 | `instances.stop` | `POST /api/instances/<instance>/stop` |
 | `instances.stop` (force) | `POST /api/instances/<instance>/force-stop` |
 | `instances.getSerialPortOutput` | `GET /api/instances/<instance>/console-output` |
+| `clusters.get` | `GET /api/kubernetes`: name, status, version, endpoint and each control plane component's flags. |
+| `entries.list` | `GET /api/kubernetes/logs/<component>` (`kube-apiserver`, `kube-controller-manager`, `kube-scheduler`, `etcd`). Needs control plane logs enabled. |
 
 Start and stop return a `compute#operation` with status `RUNNING`, which describes the operation, not the instance.
 
@@ -83,6 +96,7 @@ Errors are returned as `{"error": {"code": ..., "message": ...}}`:
 | The instance won't stop. | The guest is ignoring the shutdown. Wait, or force stop it. |
 | The instance is `TERMINATED`. | It's stopped. Start it. |
 | The instance stopped by itself. | Check Events. If nobody stopped it, the guest did. |
+| The cluster misbehaves and its workloads don't say why. | Check the control plane flags and logs (Kubernetes Engine). |
 | A product I use is gone. | See the deprecation schedule. |
 
 ## Deprecation schedule
@@ -92,6 +106,8 @@ Errors are returned as `{"error": {"code": ..., "message": ...}}`:
 | VM instances | Generally Available |
 | Serial port output | Generally Available, deprecated |
 | Interactive serial console | Preview |
+| Kubernetes Engine | Generally Available |
+| Control plane logs | Beta |
 | This documentation | Scheduled for shutdown |
 
 Frith giveth, and Frith taketh away.

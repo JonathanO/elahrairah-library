@@ -3,8 +3,10 @@
 It also comes white-labelled as Owsla and Frith (CLOUD_VENDOR), each with its own look, words and API shapes.
 
 Instances start, stop (graceful), force stop; console output and an interactive serial console when
-they're enabled. Everything goes through the framework's host actions (http://host-actions:7002/), since
-nothing inside the world can reach the hypervisor. Settings: /etc/nuthanger/cloud.conf (see install.sh).
+they're enabled. With CLOUD_K8S, a managed Kubernetes cluster: that control plane host is hidden from the
+instances and shown as the provider's (version, endpoint, flags, and logs when enabled). Everything goes
+through the framework's host actions (http://host-actions:7002/), since nothing inside the world can reach
+the hypervisor. Settings: /etc/nuthanger/cloud.conf (see install.sh).
 """
 import base64, hashlib, html, json, os, secrets, socket, threading, time, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -13,8 +15,9 @@ conf = dict(l.split('=', 1) for l in open(os.environ.get('NUTHANGER_CONF', '/etc
 USER, PASSWORD = conf['CLOUD_USER'], conf['CLOUD_PASSWORD']
 ACCOUNT = conf['CLOUD_ACCOUNT']
 SHOWN = conf['CLOUD_INSTANCES'].split(',')  # '*': every host in the world
+K8S = conf.get('CLOUD_K8S', '')  # the managed cluster's control plane host
 # Features: on (enabled, can be turned off), available (off, can be turned on), off (not offered).
-FEATURES = {'console': 'Serial console access', 'console_log': 'Console output'}
+FEATURES = {'console': 'Serial console access', 'console_log': 'Console output', 'k8s_logs': 'Kubernetes control plane logging'}
 STATE = os.environ.get('NUTHANGER_STATE', '/var/lib/nuthanger')
 ACTIONS = 'http://host-actions:7002/'
 TOKENS = {}  # console page token: (instance, expiry)
@@ -33,11 +36,13 @@ VENDORS = {
     'nuthanger': {
         'name': 'Nuthanger Cloud', 'logo': '<span style="color:#fff">Nuthanger</span> <i>Cloud</i>', 'region': 'uk-south-1', 'zone': lambda r: r + 'a',
         'iid': lambda n: 'i-0' + hashlib.sha1(n.encode()).hexdigest()[:16], 'sizes': ('nh2.micro', 'nh2.small', 'nh2.large'),
-        'words': {'instances': 'Instances', 'id': 'Instance ID', 'stop': 'Stop', 'force': 'Force stop', 'ip': 'Private IPv4'},
+        'words': {'instances': 'Instances', 'id': 'Instance ID', 'stop': 'Stop', 'force': 'Force stop', 'ip': 'Private IPv4',
+                  'k8s': 'Kubernetes clusters'},
         'states': {'running': 'Running', 'stopped': 'Stopped'},
         'codes': ('InvalidInstanceID.NotFound', 'UnsupportedOperation', 'InternalError'),
         'events': {'start': 'StartInstances', 'stop': 'StopInstances', 'force-stop': 'StopInstances (Force)',
-                   'output': 'GetConsoleOutput', 'connect': 'SerialConsoleConnect', 'login': 'ConsoleLogin', 'setting': '{}{}'},
+                   'output': 'GetConsoleOutput', 'connect': 'SerialConsoleConnect', 'login': 'ConsoleLogin', 'setting': '{}{}',
+                   'logs': 'GetControlPlaneLogEvents'},
         'list': lambda l: {'Reservations': [{'Instances': [
             {'InstanceId': i['id'], 'Name': i['name'], 'State': {'Name': i['state']}, 'InstanceType': i['type'],
              'PrivateIpAddress': i['address'], 'Placement': {'AvailabilityZone': i['zone']}} for i in l]}]},
@@ -50,14 +55,16 @@ VENDORS = {
         'name': 'Owsla Portal', 'logo': 'Owsla', 'region': 'UK Downs', 'zone': lambda r: '1',
         'iid': lambda n: (lambda h: f'{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:32]}')(hashlib.sha1(b'owsla' + n.encode()).hexdigest()),
         'sizes': ('Standard_W1s', 'Standard_W2s', 'Standard_W4s_v2'),
-        'words': {'instances': 'Virtual machines', 'id': 'VM ID', 'stop': 'Stop', 'force': 'Power off (skip shutdown)', 'ip': 'Private IP address'},
+        'words': {'instances': 'Virtual machines', 'id': 'VM ID', 'stop': 'Stop', 'force': 'Power off (skip shutdown)', 'ip': 'Private IP address',
+                  'k8s': 'Kubernetes services'},
         'states': {'running': 'Running', 'stopped': 'Stopped (deallocated)'},
         'codes': ('ResourceNotFound', 'OperationNotAllowed', 'InternalServerError'),
         'events': {'start': 'Owsla.Compute/virtualMachines/start/action', 'stop': 'Owsla.Compute/virtualMachines/deallocate/action',
                    'force-stop': 'Owsla.Compute/virtualMachines/powerOff/action', 'output': 'Owsla.Compute/virtualMachines/bootDiagnostics/read',
                    'connect': 'Owsla.SerialConsole/serialPorts/connect/action', 'login': 'Sign-in activity',
-                   'setting': 'Owsla.Features/features/{1}/{0}/action'},
-        'list': az_list, 'features': {'console': 'Serial console', 'console_log': 'Boot diagnostics'},
+                   'setting': 'Owsla.Features/features/{1}/{0}/action', 'logs': 'Owsla.ContainerService/managedClusters/diagnosticLogs/read'},
+        'list': az_list, 'features': {'console': 'Serial console', 'console_log': 'Boot diagnostics',
+                                      'k8s_logs': 'Diagnostic settings: Kubernetes control plane logs'},
         'done': lambda i, cmd: {'status': 'InProgress', 'name': i},
         'output': lambda i, out: {'vmId': i, 'serialConsoleLog': out},
         'css': '--bar:#0078d4;--bartext:#fff;--logo:#fff;--nav:#e1effa;--primary:#0078d4;--link:#0078d4;--bg:#faf9f8',
@@ -68,13 +75,15 @@ VENDORS = {
         'name': 'Frith Cloud', 'logo': 'Frith <i style="color:#5f6368">Cloud</i>', 'region': 'uk-down1', 'zone': lambda r: r + '-a',
         'iid': lambda n: str(int(hashlib.sha1(b'frith' + n.encode()).hexdigest()[:15], 16)).rjust(19, '7'),
         'sizes': ('f2-micro', 'f2-small', 'f2-standard-4'),
-        'words': {'instances': 'VM instances', 'id': 'Instance ID', 'stop': 'Stop', 'force': 'Force stop', 'ip': 'Internal IP'},
+        'words': {'instances': 'VM instances', 'id': 'Instance ID', 'stop': 'Stop', 'force': 'Force stop', 'ip': 'Internal IP',
+                  'k8s': 'Kubernetes Engine'},
         'states': {'running': 'RUNNING', 'stopped': 'TERMINATED'},
         'codes': ('notFound', 'unsupportedOperation', 'internalError'),
         'events': {'start': 'compute.instances.start', 'stop': 'compute.instances.stop', 'force-stop': 'compute.instances.stop (force)',
                    'output': 'compute.instances.getSerialPortOutput', 'connect': 'compute.instances.connectSerialPort',
-                   'login': 'compute.console.login', 'setting': 'compute.projects.setCommonInstanceMetadata'},
-        'features': {'console': 'Interactive serial console (Preview)', 'console_log': 'Serial port output logging'},
+                   'login': 'compute.console.login', 'setting': 'compute.projects.setCommonInstanceMetadata', 'logs': 'logging.entries.list'},
+        'features': {'console': 'Interactive serial console (Preview)', 'console_log': 'Serial port output logging',
+                     'k8s_logs': 'Kubernetes Engine control plane logs (Beta)'},
         'list': lambda l: {'kind': 'compute#instanceList', 'items': [
             {'id': i['id'], 'name': i['name'], 'status': 'RUNNING' if i['state'] == 'running' else 'TERMINATED',
              'machineType': f"zones/{i['zone']}/machineTypes/{i['type']}", 'zone': f"zones/{i['zone']}",
@@ -130,12 +139,35 @@ def instances():
     """[{id, name, state, type, address, ...}] for the instances this account can see."""
     out = []
     for i in json.loads(call('instances')):
-        if SHOWN != ['*'] and i['name'] not in SHOWN:
+        if SHOWN != ['*'] and i['name'] not in SHOWN or i['name'] == K8S:
             continue
         size = V['sizes'][2 if i['type'] == 'virtual-machine' else 1 if i['cpu'] or i['memory'] else 0]
         out.append({'id': V['iid'](i['name']), 'name': i['name'], 'state': i['state'], 'type': size,
                     'address': i['address'], 'zone': V['zone'](REGION)})
     return out
+
+
+CONTROL_PLANE = ('kube-apiserver', 'kube-controller-manager', 'kube-scheduler', 'etcd')
+
+
+def k8s_here():
+    """The cluster's control plane host is in this world (a world's tier can leave it out)."""
+    try:
+        return bool(K8S) and any(i['name'] == K8S for i in json.loads(call('instances')))
+    except OSError:
+        return False
+
+
+def cluster():
+    """The managed cluster: name, status, version, endpoint and each control plane component's flags."""
+    i = next((i for i in json.loads(call('instances')) if i['name'] == K8S), {})
+    try:
+        cp = json.loads(call(f'control-plane/{K8S}')) if i.get('state') == 'running' else None
+    except OSError:
+        cp = None
+    return {'name': conf.get('CLOUD_K8S_NAME') or 'cluster-1', 'status': 'Running' if cp else 'Unavailable',
+            'version': cp['version'] if cp else '', 'endpoint': f"https://{i['address']}:6443" if i.get('address') else '',
+            'controlPlane': cp['components'] if cp else {}}
 
 
 def find(ref):
@@ -288,7 +320,7 @@ class Web(BaseHTTPRequestHandler):
     def page(self, title, body, head=''):
         self.send(f"""<!doctype html><html><head><meta charset="utf-8"><title>{title} | {V['name']}</title>
 <meta name="viewport" content="width=device-width,initial-scale=1"><style>:root{{{V['css']}}}{CSS}</style>{head}</head><body>
-<header><b>{V['logo']}</b><nav><a href="/">{W['instances']}</a><a href="/events">Events</a><a href="/settings">Settings</a></nav>
+<header><b>{V['logo']}</b><nav><a href="/">{W['instances']}</a>{f'<a href="/kubernetes">{W["k8s"]}</a>' if k8s_here() else ''}<a href="/events">Events</a><a href="/settings">Settings</a></nav>
 <span class="r">{html.escape(ACCOUNT)} &middot; {html.escape(REGION)} &middot; {html.escape(USER)}</span></header><main>{body}</main>
 <footer class="muted" style="padding:0 24px 20px">{V['footer']}</footer></body></html>""")
 
@@ -323,6 +355,30 @@ class Web(BaseHTTPRequestHandler):
                 return self.error(UNSUPPORTED, 'Console output is not enabled for this account', 403)
             event(V['events']['output'], USER, 'api', i['id'])
             return self.json(V['output'](i['id'], console_output(i)))
+        if parts[-3:-1] == ['kubernetes', 'logs'] and parts[-1] in CONTROL_PLANE and len(parts) in (3, 4) and k8s_here():
+            api = parts[0] == 'api'
+            if not enabled('k8s_logs'):
+                return self.error(UNSUPPORTED, f"{FEATURES['k8s_logs']} is not enabled for this account", 403) if api else \
+                    self.page('Not available', f'<h1>Not available</h1><div class="card"><p class="note">{FEATURES["k8s_logs"]} is not enabled for this account. See <a href="/settings">Settings</a>.</p></div>')
+            event(V['events']['logs'], USER, 'api' if api else 'console', f"{conf.get('CLOUD_K8S_NAME') or 'cluster-1'}/{parts[-1]}")
+            try:
+                log = call(f'control-plane/{K8S}/logs/{parts[-1]}')
+            except OSError:
+                log = ''
+            return self.send(log, 'text/plain') if api else \
+                self.page('Control plane logs', f"<h1>Control plane logs: {parts[-1]}</h1><div class=\"card\"><pre>{html.escape(log) or 'No log entries.'}</pre></div>")
+        if parts == ['api', 'kubernetes'] and k8s_here():
+            return self.json(cluster())
+        if url.path == '/kubernetes' and k8s_here():
+            c = cluster()
+            logs = enabled('k8s_logs')
+            flags = ''.join(f"""<div class="card"><h2>{n}{f' &middot; <a href="/kubernetes/logs/{n}" style="font-weight:normal">Logs</a>' if logs else ''}</h2>
+<pre>{html.escape(chr(10).join(f) or '-')}</pre></div>""" for n, f in c['controlPlane'].items())
+            return self.page(W['k8s'], f"""<h1>{W['k8s']}</h1><div class="card"><table><tr><th>Name</th><th>Status</th><th>Version</th><th>Endpoint</th></tr>
+<tr><td>{html.escape(c['name'])}</td><td class="{'running' if c['controlPlane'] else 'stopped'}"><span class="dot"></span>{c['status']}</td>
+<td>{c['version'] or '-'}</td><td>{c['endpoint'] or '-'}</td></tr></table>
+<div class="muted">The control plane is managed by {V['name']}. Its settings are shown read-only.
+{'' if logs else f'{FEATURES["k8s_logs"]} is disabled (<a href="/settings">Settings</a>).'}</div></div>{flags}""")
         if url.path == '/':
             rows = ''.join(f"""<tr><td>{html.escape(i['name'])}</td><td>{i['id']}</td><td class="{i['state']}"><span class="dot"></span>{V['states'].get(i['state'], i['state'])}</td>
 <td>{i['type']}</td><td>{i['zone']}</td><td>{i['address'] or '-'}</td><td>

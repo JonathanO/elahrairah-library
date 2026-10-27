@@ -48,6 +48,17 @@ The serial console connects to the VM's serial port from the portal, without the
 - The VM needs a local user with a password. VMs created from Owsla Marketplace images do not have one, in line with security best practice.
 - If you see a blank screen, press Enter.
 
+## Owsla Kubernetes Service
+
+Owsla Kubernetes Service (OKS) is a managed Kubernetes offering in which Owsla manages the control plane on your behalf, at no additional cost, except where it does not apply.
+
+**Kubernetes services** shows your cluster's name, status, Kubernetes version and API server address, and the control plane configuration that Owsla has selected for you.
+
+- The control plane is in an Owsla-managed subscription. It is not shown in Virtual machines and is not a node. You cannot sign in to it. This is a security feature.
+- The control plane configuration is read-only. Requests to change it may be raised with Owsla support, at your support plan's response time.
+- Control plane logs are sent nowhere until you create a diagnostic setting (Settings). They are then shown with each component.
+- Owsla keeps the control plane and its add-ons up to date. Upgrades are rolled out in stages, in an order Owsla does not publish.
+
 ## REST API
 
 Every portal action is also available through the Owsla Resource Manager REST API, at the portal's address, with the same credentials (HTTP basic authentication). The Owsla Resource Manager API is the only supported way to manage Owsla resources, apart from the portal, the CLI, the other CLI, PowerShell, the SDKs and the classic API, which is retired but still works.
@@ -59,6 +70,8 @@ Every portal action is also available through the Owsla Resource Manager REST AP
 | `POST /api/instances/<vm>/stop` | Stop and deallocate a VM. |
 | `POST /api/instances/<vm>/force-stop` | Power off a VM, skipping shutdown. |
 | `GET /api/instances/<vm>/console-output` | Get boot diagnostics. |
+| `GET /api/kubernetes` | Get the managed cluster: name, status, version, endpoint and control plane configuration. |
+| `GET /api/kubernetes/logs/<component>` | Read control plane logs for one component (`kube-apiserver`, `kube-controller-manager`, `kube-scheduler`, `etcd`). Needs the diagnostic setting. |
 
 Operations are asynchronous and return `{"status": "InProgress"}`. To find out whether they succeeded, look.
 
@@ -77,6 +90,7 @@ Errors are returned as `{"error": {"code": ..., "message": ...}}`:
 | The VM is running but I can't connect. | Check Boot diagnostics. Use the serial console. Check the network security group, the route table, the firewall, the other firewall, and policy. |
 | Stop didn't stop the VM. | The operating system didn't shut down. Wait, or power off (skip shutdown). |
 | The VM is stopped and I didn't stop it. | Check the activity log (Events). If no one stopped it, it was stopped by no one. |
+| The cluster behaves in ways its workloads don't explain. | Check the control plane configuration and its logs (Kubernetes services). |
 | A feature isn't listed in Settings. | It isn't available to your subscription. Contact your Owsla account team, who will contact you. |
 
 ## Shared responsibility

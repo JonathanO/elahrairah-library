@@ -55,7 +55,7 @@ On the box: `/etc/kehaar/pdu.conf`, the event log in `/var/log/kehaar/events`. `
 
 ### cloud: Nuthanger, Owsla and Frith cloud consoles
 
-A cloud provider's web console and JSON API, with the world's hosts as its instances: list them, start, stop (graceful: the guest's own shutdown, which it can ignore), force stop, read console output, and an interactive serial console in the browser (the real console: a `login:` prompt, no way in without a password). An events page records who did what. Through the framework's host actions, like the PDU.
+A cloud provider's web console and JSON API, with the world's hosts as its instances: list them, start, stop (graceful: the guest's own shutdown, which it can ignore), force stop, read console output, and an interactive serial console in the browser (the real console: a `login:` prompt, no way in without a password). An events page records who did what. Optionally a managed Kubernetes cluster (`CLOUD_K8S`): the framework's `k8s` control plane with `K8S_MANAGED=yes`, hidden from the instances and shown as the provider's: version, endpoint, its flags read-only, and its logs once enabled in Settings. A pack can set control plane flags (edit the static pod manifests in `provision.sh`) that the learner can only read here, as on a real managed service. Through the framework's host actions, like the PDU.
 
 `CLOUD_VENDOR` picks whose console it is. Same instances and operations underneath; each has its own look, words, IDs, event names, error codes, API shapes and manual (`vendor/<name>.md`):
 
@@ -77,6 +77,9 @@ cloud   container   component=cloud ssh=no CLOUD_INSTANCES=web1,db1 CLOUD_CONSOL
 | `CLOUD_ACCOUNT`, `CLOUD_REGION` | the host's name, the vendor's (`uk-south-1`, `UK Downs`, `uk-down1`) | |
 | `CLOUD_CONSOLE` | `available` | the serial console: `on`, `available` (off until enabled in Settings) or `off` (not offered) |
 | `CLOUD_CONSOLE_LOG` | `on` | console output, the same |
+| `CLOUD_K8S` | | a managed cluster: its control plane host |
+| `CLOUD_K8S_NAME` | `cluster-1` | |
+| `CLOUD_K8S_LOGS` | `available` | its control plane logs, as `CLOUD_CONSOLE` |
 
 The browser console loads xterm.js from a CDN. `python3 components/cloud/test.py` tests the websocket and settings code without a world.
 

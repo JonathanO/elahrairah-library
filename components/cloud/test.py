@@ -23,6 +23,7 @@ assert n.enabled('console_log') and not n.enabled('console') and n.offered('cons
 n.set_enabled('console', True)
 assert n.enabled('console') and n.enabled('console_log')
 assert n.V is n.VENDORS['nuthanger'] and n.REGION == 'r'
+assert not n.offered('k8s_logs') and not n.K8S  # no cluster: no page, no logging setting
 
 # Every vendor: stable IDs that fit in a URL path, and its own shapes over the same instances.
 i = {'id': 'x', 'name': 'web1', 'state': 'stopped', 'type': 't', 'address': '10.0.0.1', 'zone': 'z'}
@@ -32,5 +33,6 @@ for name, v in n.VENDORS.items():
     assert 'boot' in str(v['output']('x', 'boot')), name
     assert len(v['codes']) == 3 and set(v['states']) == {'running', 'stopped'} and len(v['sizes']) == 3, name
     v['events']['setting'].format('Enable', 'Console')
+    assert v['words']['k8s'] and v['events']['logs'] and 'k8s_logs' in v.get('features', n.FEATURES), name
 assert n.VENDORS['nuthanger']['iid']('web1').startswith('i-0') and len(n.VENDORS['nuthanger']['iid']('web1')) == 19
 print('ok')

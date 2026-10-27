@@ -54,7 +54,18 @@ The serial console connects you to the instance's serial port, as if you were st
 - Press Enter if the screen is blank.
 - Only you can see your session. Anyone else connected to the same instance can also see your session.
 
-## 5. The Compute API
+## 5. Kubernetes clusters
+
+Nuthanger Kubernetes Service runs the Kubernetes control plane for you. You run the nodes, which are ordinary instances, and are billed as such.
+
+**Kubernetes clusters** shows your cluster's name, status, Kubernetes version and API endpoint, and the control plane's settings. The settings are shown so that you know what they are. They cannot be changed, by you.
+
+- The control plane does not appear in Instances, or in `kubectl get nodes`. It is not yours. You cannot log in to it.
+- Your kubeconfig is valid for the cluster. It is not valid for the control plane.
+- Control plane logging (the API server, controller manager, scheduler and etcd) is disabled by default, to reduce your costs. Enable it in Settings. Logs are then shown with each component: the last 500 lines.
+- Nuthanger upgrades the control plane and its managed add-ons automatically, during your maintenance window. Your maintenance window is whenever Nuthanger upgrades.
+
+## 6. The Compute API
 
 All console actions are available through the API, at the console's address, with the same credentials (HTTP basic authentication).
 
@@ -65,6 +76,8 @@ All console actions are available through the API, at the console's address, wit
 | `POST /api/instances/<id>/stop` | Stop an instance (graceful). |
 | `POST /api/instances/<id>/force-stop` | Stop an instance (forced). |
 | `GET /api/instances/<id>/console-output` | Get console output. Requires console output to be enabled. |
+| `GET /api/kubernetes` | Describe the cluster: name, status, version, endpoint, and each control plane component's flags. |
+| `GET /api/kubernetes/logs/<component>` | Get control plane log events (`kube-apiserver`, `kube-controller-manager`, `kube-scheduler`, `etcd`). Requires control plane logging to be enabled. |
 
 Errors are returned as `{"error": {"code": ..., "message": ...}}`. Common codes:
 
@@ -74,16 +87,17 @@ Errors are returned as `{"error": {"code": ..., "message": ...}}`. Common codes:
 | `UnsupportedOperation` | The operation is not enabled for your account. |
 | `InternalError` | An internal error has occurred. Retry with exponential backoff. If the problem persists, retry with more exponential backoff. If it still persists, the affected component has been regenerated; retry. |
 
-## 6. Troubleshooting
+## 7. Troubleshooting
 
 | Symptom | Resolution |
 |---|---|
 | The instance is running but unreachable. | Check its console output. Connect to its serial console. |
 | The instance will not stop. | It may be ignoring the shutdown request. Wait, or force stop it. |
 | The instance stopped by itself. | See the Events page. If no event is shown, the instance stopped itself. |
+| The cluster misbehaves and nothing in it explains why. | Read the control plane settings and logs (Kubernetes clusters). |
 | The console says a feature is not enabled. | Enable it in Settings, if your plan includes it. If it does not appear in Settings, your plan does not include it. |
 
-## 7. Shared responsibility
+## 8. Shared responsibility
 
 Nuthanger is responsible for the security **of** the cloud. You are responsible for security **in** the cloud. Nuthanger is responsible for deciding which is which.
 

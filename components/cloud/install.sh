@@ -9,6 +9,9 @@
 #   CLOUD_CONSOLE          the interactive serial console: on, available (off, can be enabled in
 #                          Settings) or off (not offered), default available
 #   CLOUD_CONSOLE_LOG      console output, the same, default on
+#   CLOUD_K8S              a managed Kubernetes cluster: its control plane host (component=k8s with K8S_MANAGED=yes),
+#                          hidden from the instances; CLOUD_K8S_NAME default cluster-1
+#   CLOUD_K8S_LOGS         its control plane logs, as CLOUD_CONSOLE, default available
 set -eu
 cd "$(dirname "$0")"
 : "${CLOUD_INSTANCES:?CLOUD_INSTANCES says which hosts the console shows}"
@@ -23,6 +26,9 @@ CLOUD_ACCOUNT=${CLOUD_ACCOUNT:-$1}
 CLOUD_REGION=${CLOUD_REGION:-}
 CLOUD_CONSOLE=${CLOUD_CONSOLE:-available}
 CLOUD_CONSOLE_LOG=${CLOUD_CONSOLE_LOG:-on}
+CLOUD_K8S=${CLOUD_K8S:-}
+CLOUD_K8S_NAME=${CLOUD_K8S_NAME:-}
+CLOUD_K8S_LOGS=${CLOUD_K8S:+${CLOUD_K8S_LOGS:-available}}
 CONF
 install -m 755 nuthanger /usr/local/sbin/nuthanger
 install -d /var/lib/nuthanger
