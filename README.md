@@ -83,7 +83,7 @@ cloud   container   component=cloud ssh=no CLOUD_INSTANCES=web1,db1 CLOUD_CONSOL
 
 The browser console loads xterm.js from a CDN. `python3 components/cloud/test.py` tests the websocket and settings code without a world.
 
-Planned: CDN, load balancer, forge.
+Planned: CDN, load balancer, forge. Ideas for the vendors: more of what AWS is mocked for on Nuthanger (surprise bills, the always-green health dashboard, long product names, encoded authorization failures); or a separate AWS parody, Woundwort Web Services (Efrafa's Marks as IAM), with Nuthanger as a vibe-coded developer platform.
 
 ## Licence
 
