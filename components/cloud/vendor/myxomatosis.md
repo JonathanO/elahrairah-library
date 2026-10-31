@@ -2,11 +2,11 @@
 
 Myxomatosis Cloud for Enterprise. Applies to: Myxomatosis Virtual Machines (formerly Myxomatosis Compute, formerly Myxomatosis Hosted Servers, formerly Myxomatosis Online Server Plan 2). This article was machine translated from the English original, which was machine translated from this article.
 
-Myxomatosis is the cloud for organisations that need control. Every action in Myxomatosis is governed by policy, every policy is governed by a policy, and every user is accountable to an administrator, who is accountable to Myxomatosis. Myxomatosis: Order, by Default™.
+Myxomatosis is the cloud your organisation already has. It came with your email, your office software and your directory, and once one team is on it, the rest soon follow. Workloads move in easily. There is no supported way to move them out, which Myxomatosis calls customer retention. Myxomatosis: Spreads across your enterprise™.
 
 ## Overview
 
-A **virtual machine** (VM) is a server in an Myxomatosis **region**, in an availability **zone**, in a **resource group**, in a **subscription**, under a **tenant**, governed by an **enterprise agreement**. You will need all of these. Most of them are created for you, and none of them can be renamed.
+A **virtual machine** (VM) is a server in a Myxomatosis **region**, in an availability **zone**, in a **resource group**, in a **subscription**, under a **tenant**, governed by an **enterprise agreement**. You will need all of these. Most of them are created for you, and none of them can be renamed.
 
 Each VM has a **name** and a **VM ID** (a GUID). Either can be used wherever a VM is expected. The full **resource ID** is longer, and is shown where it is least convenient.
 
@@ -54,7 +54,7 @@ Myxomatosis Kubernetes Service (MKS) is a managed Kubernetes offering in which M
 
 **Kubernetes services** shows your cluster's name, status, Kubernetes version and API server address, and the control plane configuration that Myxomatosis has selected for you.
 
-- The control plane is in an Myxomatosis-managed subscription. It is not shown in Virtual machines and is not a node. You cannot sign in to it. This is a security feature.
+- The control plane is in a Myxomatosis-managed subscription. It is not shown in Virtual machines and is not a node. You cannot sign in to it. This is a security feature.
 - The control plane configuration is read-only. Requests to change it may be raised with Myxomatosis support, at your support plan's response time.
 - Control plane logs are sent nowhere until you create a diagnostic setting (Settings). They are then shown with each component.
 - Myxomatosis keeps the control plane and its add-ons up to date. Upgrades are rolled out in stages, in an order Myxomatosis does not publish.
