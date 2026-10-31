@@ -6,7 +6,7 @@ Reusable components for [elahrairah](../elahrairah) worlds. Use one from a world
 logs   container   component=efrafa ssh=no
 ```
 
-A component is a directory in `components/` with an `install.sh` (runs on the host at first boot, with the host's options as environment variables), an optional `packages` list (installed into the world's image), an optional `manual.md` (the vendor's documentation, on the world's internet at `vendor/<name>.md`, or several in `vendor/` for a component sold under several names) and an optional `actions` (the host actions it needs, e.g. `power`).
+A component is a directory in `components/` with an `install.sh` (runs on the host at first boot, with the host's options as environment variables), an optional `packages` list (installed into the world's image), an optional `manual.md` (the vendor's documentation, on the world's internet at `vendor/<name>.md`, or for a component sold under several names, one per name in `vendor/<name>.md`, of which the world gets the one its `<COMPONENT>_VENDOR` option picks, default the name in `vendor/default`) and an optional `actions` (the host actions it needs, e.g. `power`).
 
 ## Components
 
