@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""The company wiki: the markdown pages in /srv/wiki as a web site, with search.
+
+  wiki serve   on port 80
+
+Links to the world's web interfaces (http://pdu1/) work from the bastion as written. From the learner's
+browser, which reaches the wiki through `expose`, they're rewritten to the exposed port: /etc/wiki/links
+has a line `<host> <port> <exposed port>` for each. Settings: /etc/wiki/wiki.conf (see install.sh).
+"""
+import html, os, re, sys, urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import markdown
+
+ROOT = os.environ.get('WIKI_DIR', '/srv/wiki')
+ETC = os.environ.get('WIKI_ETC', '/etc/wiki')
+
+
+def conf():
+    try:
+        return dict(l.split('=', 1) for l in open(f'{ETC}/wiki.conf').read().split('\n') if '=' in l)
+    except OSError:
+        return {}
+
+
+def links():
+    """{(host, port): exposed port}."""
+    try:
+        return {(h, int(p)): int(e) for h, p, e in (l.split() for l in open(f'{ETC}/links') if l.strip())}
+    except OSError:
+        return {}
+
+
+def pages():
+    """{name: path}: every page, by its path under the wiki without .md."""
+    out = {}
+    for d, _, files in os.walk(ROOT):
+        for f in files:
+            if f.endswith('.md'):
+                p = os.path.join(d, f)
+                out[os.path.relpath(p, ROOT)[:-3]] = p
+    return out
+
+
+def title(name, text):
+    m = re.search(r'^# +(.+)$', text, re.M)
+    return m[1].strip() if m else name.rsplit('/', 1)[-1].replace('-', ' ').replace('_', ' ').capitalize()
+
+
+def outside(host_header):
+    """The request came through `expose`: from the learner's browser, not from inside the world."""
+    return (host_header or '').rsplit(':', 1)[0] in ('localhost', '127.0.0.1')
+
+
+def rewrite(body, name, out):
+    """Page links (foo.md, ../bar.md, /srv/wiki/baz.md) to wiki URLs; with `out`, links to the world's web
+    interfaces to their exposed ports."""
+    exposed = links() if out else {}
+
+    def href(m):
+        u = html.unescape(m[1])
+        p = urllib.parse.urlsplit(u)
+        if not p.scheme and p.path.endswith('.md'):
+            path = p.path[9:] if p.path.startswith('/srv/wiki/') else \
+                os.path.normpath(os.path.join(os.path.dirname('/' + name), p.path))
+            u = urllib.parse.quote(path[:-3]) + (f'#{p.fragment}' if p.fragment else '')
+        elif p.scheme in ('http', 'https') and p.hostname:
+            host = p.hostname.removesuffix('.incus')
+            e = exposed.get((host, p.port or (443 if p.scheme == 'https' else 80)))
+            if e:
+                u = urllib.parse.urlunsplit(('http', f'localhost:{e}', p.path or '/', p.query, p.fragment))
+        return f'href="{html.escape(u)}"'
+    return re.sub(r'href="([^"]*)"', href, body)
+
+
+def render(name, text, out):
+    return rewrite(markdown.markdown(text, extensions=['tables', 'fenced_code']), name, out)
+
+
+def search(q):
+    """[(name, title, snippet html)]: pages with every word of q, title matches first, then most hits."""
+    words = [w.lower() for w in q.split()]
+    hits = []
+    for name, p in pages().items():
+        text = open(p).read()
+        low, t = text.lower(), title(name, text)
+        if not words or not all(w in low or w in name.lower() for w in words):
+            continue
+        line = next((l for l in text.splitlines() if any(w in l.lower() for w in words) and not l.startswith('#')), '')
+        line = re.sub(r'\[([^]]*)\]\([^)]*\)', r'\1', line)  # markdown to plain text, near enough
+        snippet = html.escape(re.sub(r'[*`<>]|^[-#>\s]+', '', line).strip()[:200])
+        for w in words:
+            snippet = re.sub(f'({re.escape(html.escape(w))})', r'<mark>\1</mark>', snippet, flags=re.I)
+        hits.append((-sum(w in t.lower() for w in words), -sum(low.count(w) for w in words), name, t, snippet))
+    return [(n, t, s) for *_, n, t, s in sorted(hits)]
+
+
+CSS = '''
+body{margin:0;font:15px/1.6 system-ui,sans-serif;color:#222;background:#fff;display:grid;grid-template-columns:15rem minmax(0,1fr);min-height:100vh}
+nav{background:#f4f5f7;border-right:1px solid #dfe1e6;padding:1rem;font-size:14px}
+nav b a{color:#222;font-size:17px;text-decoration:none} nav ul{list-style:none;padding:0;margin:.5rem 0}
+nav li{margin:.2rem 0} nav h3{font-size:12px;text-transform:uppercase;color:#6b778c;margin:1.2rem 0 .3rem}
+input{width:100%;box-sizing:border-box;padding:.35rem .5rem;border:1px solid #c1c7d0;border-radius:3px;font:inherit;margin-top:.8rem}
+main{padding:1.5rem 2.5rem;max-width:50rem} a{color:#0052cc} .crumb{color:#6b778c;font-size:13px}
+table{border-collapse:collapse} td,th{border:1px solid #dfe1e6;padding:.3rem .6rem;text-align:left} th{background:#f4f5f7}
+pre,code{background:#f4f5f7;border-radius:3px} pre{padding:.8rem;overflow-x:auto} code{padding:0 .2rem} pre code{padding:0}
+mark{background:#fff0b3} .hit{margin-bottom:1rem} .hit p{margin:.1rem 0;color:#444}
+@media (max-width:700px){body{grid-template-columns:1fr} nav{border-right:0;border-bottom:1px solid #dfe1e6}}
+'''
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def page(self, heading, body, code=200, q=''):
+        site = conf().get('WIKI_TITLE', 'Wiki')
+        all_pages = sorted(((title(n, open(p).read()), n) for n, p in pages().items()), key=lambda x: x[0].lower())
+        side = ''.join(f'<li><a href="/{urllib.parse.quote(n)}">{html.escape(t)}</a></li>' for t, n in all_pages)
+        doc = (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+               f'<title>{html.escape(heading)} - {html.escape(site)}</title><style>{CSS}</style></head><body>'
+               f'<nav><b><a href="/">{html.escape(site)}</a></b><form action="/search"><input name="q" placeholder="Search" value="{html.escape(q)}"></form>'
+               f'<h3>Pages</h3><ul>{side}</ul></nav><main>{body}</main></body></html>').encode()
+        self.send_response(code)
+        self.send_header('Content-Type', 'text/html; charset=utf-8')
+        self.send_header('Content-Length', str(len(doc)))
+        self.end_headers()
+        self.wfile.write(doc)
+
+    def do_GET(self):
+        u = urllib.parse.urlsplit(self.path)
+        path = urllib.parse.unquote(u.path).strip('/').removesuffix('.md')
+        if path == 'search':
+            q = urllib.parse.parse_qs(u.query).get('q', [''])[0]
+            hits = search(q)
+            body = f'<h1>Search</h1><p class="crumb">{len(hits)} page{"" if len(hits) == 1 else "s"} for <b>{html.escape(q)}</b></p>' + ''.join(
+                f'<div class="hit"><a href="/{urllib.parse.quote(n)}">{html.escape(t)}</a><p>{s}</p></div>' for n, t, s in hits)
+            return self.page(f'Search: {q}', body, q=q)
+        ps = pages()
+        name = path or ('index' if 'index' in ps else '')
+        if not name:
+            items = ''.join(f'<li><a href="/{urllib.parse.quote(n)}">{html.escape(title(n, open(p).read()))}</a></li>' for n, p in sorted(ps.items()))
+            return self.page('Home', f'<h1>{html.escape(conf().get("WIKI_TITLE", "Wiki"))}</h1><ul>{items}</ul>')
+        if name not in ps:
+            return self.page('Not found', f'<h1>Not found</h1><p>There\'s no page called {html.escape(name)}. Try searching.</p>', 404)
+        text = open(ps[name]).read()
+        crumb = f'<p class="crumb">{html.escape(name)}.md</p>' if name != 'index' else ''
+        self.page(title(name, text), crumb + render(name, text, outside(self.headers['Host'])))
+
+
+if __name__ == '__main__':
+    if sys.argv[1:] != ['serve']:
+        sys.exit(__doc__)
+    ThreadingHTTPServer(('', int(os.environ.get('WIKI_PORT', '80'))), Handler).serve_forever()

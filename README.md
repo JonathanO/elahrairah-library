@@ -85,6 +85,20 @@ The browser console loads xterm.js from a CDN. `python3 components/cloud/test.py
 
 Planned: CDN, load balancer, forge. Ideas for the vendors: more of what AWS is mocked for on Nuthanger (surprise bills, the always-green health dashboard, long product names, encoded authorization failures); or a separate AWS parody, Woundwort Web Services (Efrafa's Marks as IAM), with Nuthanger as a vibe-coded developer platform.
 
+### wiki: the company wiki
+
+The world's `wiki/` (markdown) as a web site, the way staff would read it: a page list, search, and links between pages. Links to the world's web interfaces (`<http://pdu1/>`) work from inside the world as written; from the learner's browser, which reaches the wiki through `expose`, they go to the exposed ports instead. The bastion keeps its copy in `/srv/wiki`, for `grep`.
+
+```
+wiki   container   component=wiki ssh=no expose=80:Wiki
+```
+
+| Option | Default | |
+|---|---|---|
+| `WIKI_TITLE` | `Wiki` | the site's name (`_` for a space) |
+
+`index.md`, if there is one, is the home page; a page's title is its first `# ` heading. Links to other pages are relative (`power.md`, `../web.md`) or by path (`/srv/wiki/web.md`).
+
 ## Licence
 
 Copyright 2026 Jonathan Oddy. Apache License 2.0: see `LICENSE`.
