@@ -32,7 +32,7 @@ On the box: `efrafa-ctl maintenance|throttle|updates on|off|status|run` (`off` a
 A remote-controlled power strip. Its outlets hard power hosts off, on, or cycle them (through the framework's host actions: nothing in the world can reach Incus). Managed like the real thing: a web UI with a JSON API, a vendor-style CLI over telnet and SSH, and optionally SNMP v1/v2c, with traps. Load and power readings are made up, steady per host. Several can share a world, and an outlet can power any host: the log box, the bastion, or another PDU (cut its power and everything on it goes off too; restore it and they come back).
 
 ```
-pdu1   container   component=pdu ssh=no PDU_OUTLETS=web1,db1,-,web2 PDU_LABELS=web1,web2,db2,spare expose=80:PDU
+pdu1   container   component=pdu ssh=no PDU_OUTLETS=web1,db1,-,web2 PDU_LABELS=web1,web2,db2,spare
 ```
 
 What an outlet powers and what its label says are separate, so labels can be right, swapped, name hosts that are long gone, or be missing. Use `ssh=no` on the host: the PDU runs its own SSH, which takes only its own login and goes straight to the CLI.
@@ -63,10 +63,10 @@ A cloud provider's web console and JSON API, with the world's hosts as its insta
 - `myxomatosis`: the enterprise cloud. Blue portal, GUIDs, "Stopped (deallocated)", every product renamed at least three times.
 - `silverweed`: the planet-scale, ivory-tower cloud. White and blue, numeric IDs, `TERMINATED` (which means stopped), everything in Preview or deprecated, an architecture best admired from a distance.
 
-A pack can run several in one world for a multi-cloud estate: one host each, with its own `CLOUD_INSTANCES` and `expose`.
+A pack can run several in one world for a multi-cloud estate: one host each, with its own `CLOUD_INSTANCES`.
 
 ```
-cloud   container   component=cloud ssh=no CLOUD_INSTANCES=web1,db1 CLOUD_CONSOLE=available expose=80:Cloud_console
+cloud   container   component=cloud ssh=no CLOUD_INSTANCES=web1,db1 CLOUD_CONSOLE=available
 ```
 
 | Option | Default | |
@@ -87,10 +87,10 @@ Planned: CDN, load balancer, forge. Ideas for the vendors: more of what AWS is m
 
 ### wiki: the company wiki
 
-The world's `wiki/` (markdown) as a web site, the way staff would read it: a page list, search, and links between pages. Links to the world's web interfaces (`<http://pdu1/>`) work from inside the world as written; from the learner's browser, which reaches the wiki through `expose`, they go to the exposed ports instead. The bastion keeps its copy in `/srv/wiki`, for `grep`.
+The world's `wiki/` (markdown) as a web site, the way staff would read it: a page list, search, and links between pages and to the world's other web interfaces (`<http://pdu1/>`). The learner's browser reaches it like any world site (`http://wiki.localhost:7000/`); the bastion keeps its copy in `/srv/wiki`, for `grep`.
 
 ```
-wiki   container   component=wiki ssh=no expose=80:Wiki
+wiki   container   component=wiki ssh=no
 ```
 
 | Option | Default | |

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Install the company wiki on this host: the world's wiki/ as a web site on port 80, with search. The
-# framework puts the pages in /srv/wiki and the exposed web interfaces in /etc/wiki/links. Options:
+# framework puts the pages in /srv/wiki. Options:
 #   WIKI_TITLE   the site's name, default Wiki; _ for a space
 set -eu
 cd "$(dirname "$0")"

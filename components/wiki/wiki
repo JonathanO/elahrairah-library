@@ -3,9 +3,7 @@
 
   wiki serve   on port 80
 
-Links to the world's web interfaces (http://pdu1/) work from the bastion as written. From the learner's
-browser, which reaches the wiki through `expose`, they're rewritten to the exposed port: /etc/wiki/links
-has a line `<host> <port> <exposed port>` for each. Settings: /etc/wiki/wiki.conf (see install.sh).
+Settings: /etc/wiki/wiki.conf (see install.sh).
 """
 import html, os, re, sys, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -18,14 +16,6 @@ ETC = os.environ.get('WIKI_ETC', '/etc/wiki')
 def conf():
     try:
         return dict(l.split('=', 1) for l in open(f'{ETC}/wiki.conf').read().split('\n') if '=' in l)
-    except OSError:
-        return {}
-
-
-def links():
-    """{(host, port): exposed port}."""
-    try:
-        return {(h, int(p)): int(e) for h, p, e in (l.split() for l in open(f'{ETC}/links') if l.strip())}
     except OSError:
         return {}
 
@@ -46,16 +36,8 @@ def title(name, text):
     return m[1].strip() if m else name.rsplit('/', 1)[-1].replace('-', ' ').replace('_', ' ').capitalize()
 
 
-def outside(host_header):
-    """The request came through `expose`: from the learner's browser, not from inside the world."""
-    return (host_header or '').rsplit(':', 1)[0] in ('localhost', '127.0.0.1')
-
-
-def rewrite(body, name, out):
-    """Page links (foo.md, ../bar.md, /srv/wiki/baz.md) to wiki URLs; with `out`, links to the world's web
-    interfaces to their exposed ports."""
-    exposed = links() if out else {}
-
+def rewrite(body, name):
+    """Page links (foo.md, ../bar.md, /srv/wiki/baz.md) to wiki URLs."""
     def href(m):
         u = html.unescape(m[1])
         p = urllib.parse.urlsplit(u)
@@ -63,17 +45,12 @@ def rewrite(body, name, out):
             path = p.path[9:] if p.path.startswith('/srv/wiki/') else \
                 os.path.normpath(os.path.join(os.path.dirname('/' + name), p.path))
             u = urllib.parse.quote(path[:-3]) + (f'#{p.fragment}' if p.fragment else '')
-        elif p.scheme in ('http', 'https') and p.hostname:
-            host = p.hostname.removesuffix('.incus')
-            e = exposed.get((host, p.port or (443 if p.scheme == 'https' else 80)))
-            if e:
-                u = urllib.parse.urlunsplit(('http', f'localhost:{e}', p.path or '/', p.query, p.fragment))
         return f'href="{html.escape(u)}"'
     return re.sub(r'href="([^"]*)"', href, body)
 
 
-def render(name, text, out):
-    return rewrite(markdown.markdown(text, extensions=['tables', 'fenced_code']), name, out)
+def render(name, text):
+    return rewrite(markdown.markdown(text, extensions=['tables', 'fenced_code']), name)
 
 
 def search(q):
@@ -144,7 +121,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.page('Not found', f'<h1>Not found</h1><p>There\'s no page called {html.escape(name)}. Try searching.</p>', 404)
         text = open(ps[name]).read()
         crumb = f'<p class="crumb">{html.escape(name)}.md</p>' if name != 'index' else ''
-        self.page(title(name, text), crumb + render(name, text, outside(self.headers['Host'])))
+        self.page(title(name, text), crumb + render(name, text))
 
 
 if __name__ == '__main__':
