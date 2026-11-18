@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""Efrafa Insight: a read-only search over what the box has collected, as a web page and a JSON API.
+
+  insight serve   on port 80 (EFRAFA_SEARCH=on)
+
+  GET /                 the search page: ?q=words&host=name&since=1h|24h|7d|<ISO time>&until=<ISO time>
+  GET /api/search       the same parameters, JSON: {"results": [{"time", "host", "tag", "message"}], "truncated"}
+  GET /api/hosts        JSON: the hosts it has heard from, with their last message's time
+
+Basic auth with the box's login. Newest first, at most 500 results. Reads /var/log/remote.log and the
+rotated copy. Its login: /etc/efrafa/insight.conf.
+"""
+import base64, collections, datetime, html, json, os, re, sys, urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+LOGS = os.environ.get('EFRAFA_LOGS', '/var/log/remote.log.1:/var/log/remote.log').split(':')
+CONF = os.environ.get('EFRAFA_CONF', '/etc/efrafa/insight.conf')
+LIMIT = 500
+LINE = re.compile(r'(\S+) (\S+) ([^:\[\s]+)(?:\[\d+\])?: ?(.*)')
+SPANS = {'15m': 900, '1h': 3600, '24h': 86400, '7d': 7 * 86400}
+
+
+def conf():
+    try:
+        return dict(l.split('=', 1) for l in open(CONF).read().split('\n') if '=' in l)
+    except OSError:
+        return {}
+
+
+def when(s, now):
+    """A time: an age (15m, 1h, 24h, 7d) or an ISO 8601 time (local if it has no zone); None if empty or bad."""
+    s = (s or '').strip()
+    if not s:
+        return None
+    if s in SPANS:
+        return now - datetime.timedelta(seconds=SPANS[s])
+    try:
+        t = datetime.datetime.fromisoformat(s)
+    except ValueError:
+        return None
+    return t if t.tzinfo else t.astimezone()
+
+
+def parse(line):
+    m = LINE.match(line)
+    if not m:
+        return None
+    try:
+        t = datetime.datetime.fromisoformat(m[1])
+    except ValueError:
+        return None
+    return {'time': t, 'host': m[2], 'tag': m[3], 'message': m[4]}
+
+
+def lines():
+    for p in LOGS:
+        try:
+            with open(p, errors='replace') as f:
+                yield from f
+        except OSError:
+            pass
+
+
+def search(q='', host='', since=None, until=None, limit=LIMIT):
+    """(results newest first, truncated): every word of q in the line (any case), from host, in [since, until]."""
+    words = [w.lower() for w in q.split()]
+    hits, n = collections.deque(maxlen=limit), 0
+    for line in lines():
+        low = line.lower()
+        if words and not all(w in low for w in words):
+            continue
+        r = parse(line.rstrip('\n'))
+        if not r or (host and r['host'] != host) or (since and r['time'] < since) or (until and r['time'] > until):
+            continue
+        hits.append(r)
+        n += 1
+    return list(reversed(hits)), n > limit
+
+
+def hosts():
+    last = {}
+    for line in lines():
+        r = parse(line.rstrip('\n'))
+        if r:
+            last[r['host']] = r['time']
+    return dict(sorted(last.items()))
+
+
+CSS = '''
+body{margin:0;font:14px/1.5 system-ui,sans-serif;color:#e8e6f0;background:#14121c}
+header{background:linear-gradient(90deg,#3b1d6e,#7a2e8f);padding:.8rem 1.5rem;display:flex;gap:1rem;align-items:baseline}
+header b{font-size:18px;letter-spacing:.02em} header span{color:#d9c8ff;font-size:12px}
+main{padding:1rem 1.5rem} form{display:flex;flex-wrap:wrap;gap:.5rem;margin-bottom:.8rem}
+input,select,button{font:inherit;padding:.35rem .5rem;border-radius:4px;border:1px solid #4a4360;background:#1f1b2b;color:inherit}
+input[name=q]{flex:1;min-width:14rem} button{background:#7a2e8f;border-color:#7a2e8f;cursor:pointer}
+.insight{background:#1f1b2b;border-left:3px solid #b78cff;padding:.5rem .8rem;margin-bottom:1rem;color:#cfc6e6;font-size:13px}
+table{border-collapse:collapse;width:100%;font:12.5px/1.45 ui-monospace,monospace} td{padding:.1rem .6rem .1rem 0;vertical-align:top}
+td.t{color:#9a91b5;white-space:nowrap} td.h{color:#8fd3ff;white-space:nowrap} td.g{color:#ffcf8f;white-space:nowrap}
+td.m{word-break:break-word} .muted{color:#9a91b5} mark{background:#5b3d00;color:inherit}
+'''
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def send(self, code, body, ctype, extra=()):
+        self.send_response(code)
+        self.send_header('Content-Type', ctype)
+        self.send_header('Content-Length', str(len(body)))
+        for k, v in extra:
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def authorised(self):
+        c = conf()
+        want = f"{c.get('EFRAFA_USER', 'efrafa')}:{c.get('EFRAFA_PASSWORD', 'efrafa')}"
+        got = self.headers.get('Authorization', '')
+        try:
+            ok = got.startswith('Basic ') and base64.b64decode(got[6:]).decode() == want
+        except ValueError:
+            ok = False
+        if not ok:
+            self.send(401, b'Efrafa Insight: authentication required\n', 'text/plain',
+                      [('WWW-Authenticate', 'Basic realm="Efrafa Insight"')])
+        return ok
+
+    def do_GET(self):
+        if not self.authorised():
+            return
+        u = urllib.parse.urlsplit(self.path)
+        a = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+        now = datetime.datetime.now().astimezone()
+        q, host = a.get('q', ''), a.get('host', '')
+        since, until = when(a.get('since'), now), when(a.get('until'), now)
+        if u.path == '/api/hosts':
+            return self.json({h: t.isoformat() for h, t in hosts().items()})
+        if u.path == '/api/search':
+            results, more = search(q, host, since, until)
+            return self.json({'results': [dict(r, time=r['time'].isoformat()) for r in results], 'truncated': more})
+        if u.path != '/':
+            return self.send(404, b'Not found\n', 'text/plain')
+        results, more = search(q, host, since, until)
+        self.page(a, results, more, list(hosts()))
+
+    def json(self, data):
+        self.send(200, (json.dumps(data, indent=1) + '\n').encode(), 'application/json')
+
+    def page(self, a, results, more, known):
+        e = html.escape
+        words = [w for w in a.get('q', '').split() if w]
+
+        def mark(s):
+            s = e(s)
+            for w in words:
+                s = re.sub(f'({re.escape(e(w))})', r'<mark>\1</mark>', s, flags=re.I)
+            return s
+        opts = ''.join(f'<option{" selected" if a.get("host") == h else ""}>{e(h)}</option>' for h in known)
+        spans = ''.join(f'<option value="{k}"{" selected" if a.get("since") == k else ""}>last {k}</option>' for k in SPANS)
+        rows = ''.join(f'<tr><td class="t">{e(r["time"].strftime("%Y-%m-%d %H:%M:%S"))}</td><td class="h">{mark(r["host"])}</td>'
+                       f'<td class="g">{mark(r["tag"])}</td><td class="m">{mark(r["message"])}</td></tr>' for r in results)
+        n = len(results)
+        count = (f'{n} event{"" if n == 1 else "s"}, newest first' + (f' (showing the newest {LIMIT}: narrow the search)' if more else '')
+                 if n else 'No events match.')
+        doc = (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+               f'<title>Efrafa Insight</title><style>{CSS}</style></head><body>'
+               f'<header><b>Efrafa Insight&trade;</b><span>Agentic Blockchain observability. Read-only.</span></header><main>'
+               f'<div class="insight">Agentic summary: your posture is being reasoned about. No conclusions have been anchored to the Chain yet.</div>'
+               f'<form><input name="q" placeholder="Search events" value="{e(a.get("q", ""))}">'
+               f'<select name="host"><option value="">all hosts</option>{opts}</select>'
+               f'<select name="since"><option value="">any time</option>{spans}</select>'
+               f'<button>Search</button></form><p class="muted">{count}</p><table>{rows}</table></main></body></html>').encode()
+        self.send(200, doc, 'text/html; charset=utf-8')
+
+
+if __name__ == '__main__':
+    if sys.argv[1:] != ['serve']:
+        sys.exit(__doc__)
+    ThreadingHTTPServer(('', int(os.environ.get('EFRAFA_PORT', '80'))), Handler).serve_forever()

@@ -72,6 +72,29 @@ To protect the Agentic Reasoning Fabric™ for all customers, the Appliance may 
 
 The Appliance monitors itself. See 5.6.
 
+### 5.7 Efrafa Insight™
+
+Efrafa Insight™ is an optional module, licensed separately, that lets authorised personnel view the telemetry the Appliance has collected. Where licensed, it is at `http://<appliance>/`, and the login is supplied with the licence.
+
+Insight is read-only. Telemetry cannot be changed or deleted through Insight, or through anything else, because it is on the Chain.
+
+| Field | Meaning |
+|---|---|
+| Search | Events containing every word you enter, in any case. |
+| Host | Events from one sender. |
+| Time | Events from the last 15 minutes, hour, 24 hours or 7 days. |
+
+Results are shown newest first, up to 500. To see more results, see fewer results.
+
+For automation, Insight offers a JSON API with the same parameters:
+
+```
+curl -u <login> 'http://<appliance>/api/search?q=error&host=web1&since=24h'
+curl -u <login> 'http://<appliance>/api/hosts'
+```
+
+`since` and `until` also accept ISO 8601 times (`2026-01-31T09:00`). The API returns `results` (each with `time`, `host`, `tag` and `message`) and `truncated`. The Agentic Summary is not available through the API, for your protection.
+
 ## 6. Troubleshooting
 
 | Symptom | Resolution |

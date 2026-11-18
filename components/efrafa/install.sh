@@ -9,6 +9,8 @@
 #   EFRAFA_RATE             1-99        percent of each second it ingests while throttled, default 25
 #   EFRAFA_UPDATES          on|off      scheduled appliance updates (the collector restarts, closing connections)
 #   EFRAFA_UPDATE_SCHEDULE  cron spec   when updates run, default 04:00 daily
+#   EFRAFA_SEARCH           on|off      Efrafa Insight, a read-only search page and JSON API on port 80, default off
+#   EFRAFA_USER, EFRAFA_PASSWORD        its login, default efrafa / efrafa
 set -eu
 cd "$(dirname "$0")"
 mkdir -p /etc/efrafa /var/spool/rsyslog
@@ -22,6 +24,21 @@ cp rsyslog.conf /etc/rsyslog.conf
 install -m 755 maintenance /usr/local/sbin/efrafa-maintenance
 install -m 755 throttle /usr/local/sbin/efrafa-throttle
 install -m 755 efrafa-ctl /usr/local/sbin/efrafa-ctl
+install -m 755 insight /usr/local/sbin/efrafa-insight
+printf 'EFRAFA_USER=%s\nEFRAFA_PASSWORD=%s\n' "${EFRAFA_USER:-efrafa}" "${EFRAFA_PASSWORD:-efrafa}" > /etc/efrafa/insight.conf
+chmod 600 /etc/efrafa/insight.conf
+cat > /etc/systemd/system/efrafa-insight.service <<'UNIT'
+[Unit]
+Description=Efrafa Insight
+After=network-online.target
+
+[Service]
+ExecStart=/usr/local/sbin/efrafa-insight serve
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+UNIT
 cat > /etc/systemd/system/efrafa-throttle.service <<'UNIT'
 [Unit]
 Description=Efrafa ingestion fair use
@@ -40,6 +57,7 @@ efrafa-ctl inputs ${EFRAFA_INPUTS:-udp tcp relp}
 efrafa-ctl maintenance "${EFRAFA_MAINTENANCE:-off}"
 efrafa-ctl throttle "${EFRAFA_THROTTLE:-off}"
 efrafa-ctl updates "${EFRAFA_UPDATES:-off}"
+efrafa-ctl search "${EFRAFA_SEARCH:-off}"
 # Rotate the collected log hourly past 500 MB, keeping one.
 cat > /etc/logrotate.d/efrafa <<'CONF'
 /var/log/remote.log {

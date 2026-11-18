@@ -27,6 +27,15 @@ Its manual (`manual.md`) is long, glossy and tells you nothing, like the real th
 
 On the box: `efrafa-ctl maintenance|throttle|updates on|off|status|run` (`off` also ends a run in progress; maintenance runs don't overlap) and `efrafa-ctl inputs [udp] [tcp] [relp]`. Settings live in `/etc/efrafa/efrafa.conf`. Scenarios switch faults on (or change their settings) from `break`, and checks can hold them off while they run.
 
+Optionally, the learner can read what it has collected: Efrafa Insight, a read-only search page with a JSON API, on port 80 (the manual's section 5.7). It's for worlds where the central log is somewhere to look for evidence, such as logs a host no longer has.
+
+| Option | Default | |
+|---|---|---|
+| `EFRAFA_SEARCH` | `off` | Efrafa Insight (`efrafa-ctl search on|off`) |
+| `EFRAFA_USER`, `EFRAFA_PASSWORD` | `efrafa`, `efrafa` | its login |
+
+`python3 components/efrafa/test.py` tests the search and its API without a world.
+
 ### pdu: Kehaar SwitchedRack PDU
 
 A remote-controlled power strip. Its outlets hard power hosts off, on, or cycle them (through the framework's host actions: nothing in the world can reach Incus). Managed like the real thing: a web UI with a JSON API, a vendor-style CLI over telnet and SSH, and optionally SNMP v1/v2c, with traps. Load and power readings are made up, steady per host. Several can share a world, and an outlet can power any host: the log box, the bastion, or another PDU (cut its power and everything on it goes off too; restore it and they come back).
