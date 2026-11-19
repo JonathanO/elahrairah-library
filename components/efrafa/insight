@@ -1,23 +1,40 @@
 #!/usr/bin/env python3
-"""Efrafa Insight: a read-only search over what the box has collected, as a web page and a JSON API.
+"""Efrafa Insight: a read-only search over what the box has collected, as a web page and a JSON API, and
+optionally alerts in the company chat when what it collects matches a rule.
 
-  insight serve   on port 80 (EFRAFA_SEARCH=on)
+  insight serve    the search page, on port 80 (EFRAFA_SEARCH=on)
+  insight alerts   the alerts, posted to the chat through the framework's host actions (EFRAFA_ALERTS=on)
 
-  GET /                 the search page: ?q=words&host=name&since=1h|24h|7d|<ISO time>&until=<ISO time>
-  GET /api/search       the same parameters, JSON: {"results": [{"time", "host", "tag", "message"}], "truncated"}
-  GET /api/hosts        JSON: the hosts it has heard from, with their last message's time
+  GET  /                  the search page: ?q=words&host=name&since=1h|24h|7d|<ISO time>&until=<ISO time>
+  GET  /api/search        the same parameters, JSON: {"results": [{"time", "host", "tag", "message"}], "truncated"}
+  GET  /api/hosts         JSON: the hosts it has heard from, with their last message's time
+  GET  /alerts            the alert rules and recent alerts (with alerts on); POST /alerts adds or deletes a rule
+  GET  /api/alerts        JSON: {"rules": [...], "firing": [names], "recent": [{"time", "text"}]}
+  POST /api/alerts        add a custom rule: {"name", "match", "host", "count", "window"}
+  DELETE /api/alerts/<name>  delete a custom rule
 
 Basic auth with the box's login. Newest first, at most 500 results. Reads /var/log/remote.log and the
-rotated copy. Its login: /etc/efrafa/insight.conf.
+rotated copy. Its settings: /etc/efrafa/insight.conf.
+
+A rule fires when `count` events matching every word of `match` (from `host`, if given) arrive within
+`window`, and is resolved once a whole window passes with fewer. Managed rules are files in
+/etc/efrafa/alerts.d/ (key=value lines: name, match, host, count, window), put there by the world;
+custom rules are the learner's, kept by the framework across resets (host actions, settings).
 """
-import base64, collections, datetime, html, json, os, re, sys, urllib.parse
+import base64, collections, datetime, html, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 LOGS = os.environ.get('EFRAFA_LOGS', '/var/log/remote.log.1:/var/log/remote.log').split(':')
 CONF = os.environ.get('EFRAFA_CONF', '/etc/efrafa/insight.conf')
+ALERTS_D = os.environ.get('EFRAFA_ALERTS_D', '/etc/efrafa/alerts.d')
+ALERTS_ON = os.environ.get('EFRAFA_ALERTS_ON', '/etc/efrafa/alerts.on')
+ALERT_STATE = os.environ.get('EFRAFA_ALERT_STATE', '/run/efrafa/alerts.json')
+ACTIONS = os.environ.get('EFRAFA_ACTIONS', 'http://host-actions:7002')
+TOKEN = os.environ.get('EFRAFA_TOKEN', '/etc/host-actions.token')
 LIMIT = 500
 LINE = re.compile(r'(\S+) (\S+) ([^:\[\s]+)(?:\[\d+\])?: ?(.*)')
 SPANS = {'15m': 900, '1h': 3600, '24h': 86400, '7d': 7 * 86400}
+UNITS = {'s': 1, 'm': 60, 'h': 3600}
 
 
 def conf():
@@ -61,13 +78,17 @@ def lines():
             pass
 
 
+def matches(words, line):
+    low = line.lower()
+    return all(w in low for w in words)
+
+
 def search(q='', host='', since=None, until=None, limit=LIMIT):
     """(results newest first, truncated): every word of q in the line (any case), from host, in [since, until]."""
     words = [w.lower() for w in q.split()]
     hits, n = collections.deque(maxlen=limit), 0
     for line in lines():
-        low = line.lower()
-        if words and not all(w in low for w in words):
+        if words and not matches(words, line):
             continue
         r = parse(line.rstrip('\n'))
         if not r or (host and r['host'] != host) or (since and r['time'] < since) or (until and r['time'] > until):
@@ -86,17 +107,219 @@ def hosts():
     return dict(sorted(last.items()))
 
 
+# Alerts.
+
+def seconds(window):
+    m = re.fullmatch(r'(\d+)([smh])', str(window or '').strip())
+    return int(m[1]) * UNITS[m[2]] if m else None
+
+
+def rule(d):
+    """A rule, checked and tidied: {name, match, host, count, window}. ValueError says what's wrong."""
+    if not isinstance(d, dict):
+        raise ValueError('a rule is an object')
+    name, match, host = str(d.get('name', '')).strip(), str(d.get('match', '')).strip(), str(d.get('host') or '').strip()
+    if not re.fullmatch(r'[\w .-]{1,40}', name):
+        raise ValueError('name: up to 40 letters, digits, spaces, _ . -')
+    if not match or len(match) > 200:
+        raise ValueError('match: the words to look for')
+    if host and not re.fullmatch(r'[\w.-]{1,63}', host):
+        raise ValueError('host: one host, or none for any')
+    try:
+        count = int(d.get('count', 1))
+    except (TypeError, ValueError):
+        count = 0
+    if not 1 <= count <= 10000:
+        raise ValueError('count: 1 to 10000')
+    window = str(d.get('window', '5m')).strip()
+    if not seconds(window) or seconds(window) > 86400:
+        raise ValueError('window: like 30s, 5m or 2h, at most 24h')
+    return {'name': name, 'match': match, 'host': host, 'count': count, 'window': window}
+
+
+def managed_rules():
+    out = []
+    try:
+        files = sorted(f for f in os.listdir(ALERTS_D) if f.endswith('.rule'))
+    except OSError:
+        return out
+    for f in files:
+        try:
+            kv = dict(l.split('=', 1) for l in open(os.path.join(ALERTS_D, f)).read().splitlines() if '=' in l and not l.startswith('#'))
+            out.append(rule({k.strip(): v.strip() for k, v in kv.items()}))
+        except (OSError, ValueError) as e:
+            print(f'efrafa alerts: skipping {f}: {e}', file=sys.stderr, flush=True)
+    return out
+
+
+def actions(method, path, body=None):
+    """The framework's host actions, as this host. Raises OSError when it can't."""
+    try:
+        token = open(TOKEN).read().strip()
+    except OSError as e:
+        raise OSError('no host actions token') from e
+    req = urllib.request.Request(ACTIONS + path, method=method, data=None if body is None else json.dumps(body).encode(),
+                                 headers={'Authorization': f'Bearer {token}', 'Content-Type': 'application/json'})
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return json.loads(r.read() or b'null')
+    except urllib.error.HTTPError as e:
+        raise OSError(f'{e.code}: {e.read().decode(errors="replace")[:200]}') from e
+    except (urllib.error.URLError, ValueError) as e:
+        raise OSError(str(e)) from e
+
+
+def custom_rules():
+    """The learner's rules, from the framework's settings for this host. Raises OSError when it can't reach them."""
+    out = []
+    for d in (actions('GET', '/settings') or {}).get('rules', []):
+        try:
+            out.append(rule(d))
+        except ValueError:
+            pass
+    return out
+
+
+def save_custom(rules):
+    actions('PUT', '/settings', {'rules': rules})
+
+
+class Watch:
+    """One rule's recent matches, and whether it's firing."""
+
+    def __init__(self, r):
+        self.rule, self.words, self.span = r, [w.lower() for w in r['match'].split()], seconds(r['window'])
+        self.seen = collections.deque()  # (time, host)
+        self.firing, self.below_since = False, None
+
+    def feed(self, r, line, now):
+        if (not self.rule['host'] or r['host'] == self.rule['host']) and matches(self.words, line):
+            self.seen.append((now, r['host']))
+
+    def step(self, now):
+        """What to say now, or None."""
+        while self.seen and self.seen[0][0] <= now - self.span:
+            self.seen.popleft()
+        n, r = len(self.seen), self.rule
+        if not self.firing and n >= r['count']:
+            self.firing, self.below_since = True, None
+            senders = ', '.join(sorted({h for _, h in self.seen}))
+            return (f'FIRING {r["name"]}: {n} matching event{"" if n == 1 else "s"} from {senders} in the last {r["window"]}. '
+                    f'Agentic confidence: 100%.')
+        if self.firing:
+            if n >= r['count']:
+                self.below_since = None
+            elif self.below_since is None:
+                self.below_since = now
+            elif now - self.below_since >= self.span:
+                self.firing = False
+                return f'RESOLVED {r["name"]}: below {r["count"]} in {r["window"]}.'
+        return None
+
+
+def watches_for(rules, old):
+    """Watches for rules, keeping the state of those that haven't changed."""
+    keep = {json.dumps(w.rule, sort_keys=True): w for w in old}
+    return [keep.get(json.dumps(r, sort_keys=True)) or Watch(r) for r in rules]
+
+
+def follow(path):
+    """New lines of path as they arrive, from its end, across rotation; None when there's nothing new."""
+    f, first, part = None, True, ''
+    while True:
+        if f is None:
+            try:
+                f = open(path, errors='replace')
+            except OSError:
+                yield None
+                continue
+            if first:  # what's already there isn't news
+                f.seek(0, 2)
+            first = False
+        line = f.readline()
+        if line:
+            part += line
+            if part.endswith('\n'):  # a whole line, not one still being written
+                yield part
+                part = ''
+            else:
+                yield None
+            continue
+        try:
+            st = os.stat(path)
+            if st.st_ino != os.fstat(f.fileno()).st_ino or st.st_size < f.tell():  # rotated or truncated
+                f.close()
+                f = None
+                continue
+        except OSError:
+            pass
+        yield None
+
+
+def alerts():
+    name = conf().get('EFRAFA_ALERT_NAME', 'Insight') or 'Insight'
+    watches, custom, refreshed, stepped, recent = [], [], 0, 0, collections.deque(maxlen=20)
+    for line in follow(LOGS[-1]):
+        now = time.time()
+        if now - refreshed >= 10:
+            try:
+                custom = custom_rules()
+            except OSError as e:  # keep the last ones we had
+                print(f'efrafa alerts: custom rules: {e}', file=sys.stderr, flush=True)
+            watches, refreshed = watches_for(managed_rules() + custom, watches), now
+        if line:
+            r = parse(line.rstrip('\n'))
+            if r:
+                for w in watches:
+                    w.feed(r, line, now)
+            continue
+        if now - stepped >= 2:
+            stepped = now
+            for w in watches:
+                text = w.step(now)
+                if text:
+                    recent.appendleft({'time': datetime.datetime.now().astimezone().isoformat(timespec='seconds'), 'text': text})
+                    try:
+                        actions('POST', '/chat', {'who': name, 'what': text})
+                    except OSError as e:
+                        print(f'efrafa alerts: posting: {e}', file=sys.stderr, flush=True)
+            state = {'firing': [w.rule['name'] for w in watches if w.firing], 'recent': list(recent)}
+            try:
+                os.makedirs(os.path.dirname(ALERT_STATE), exist_ok=True)
+                with open(ALERT_STATE + '.new', 'w') as f:
+                    json.dump(state, f)
+                os.replace(ALERT_STATE + '.new', ALERT_STATE)
+            except OSError:
+                pass
+        time.sleep(0.5)
+
+
+def alert_state():
+    try:
+        return json.load(open(ALERT_STATE))
+    except (OSError, ValueError):
+        return {'firing': [], 'recent': []}
+
+
+def alerts_on():
+    return os.path.exists(ALERTS_ON)
+
+
+# The web page.
+
 CSS = '''
 body{margin:0;font:14px/1.5 system-ui,sans-serif;color:#e8e6f0;background:#14121c}
 header{background:linear-gradient(90deg,#3b1d6e,#7a2e8f);padding:.8rem 1.5rem;display:flex;gap:1rem;align-items:baseline}
-header b{font-size:18px;letter-spacing:.02em} header span{color:#d9c8ff;font-size:12px}
+header b{font-size:18px;letter-spacing:.02em} header span{color:#d9c8ff;font-size:12px} header a{color:#fff;margin-left:auto}
+header a + a{margin-left:1rem}
 main{padding:1rem 1.5rem} form{display:flex;flex-wrap:wrap;gap:.5rem;margin-bottom:.8rem}
 input,select,button{font:inherit;padding:.35rem .5rem;border-radius:4px;border:1px solid #4a4360;background:#1f1b2b;color:inherit}
 input[name=q]{flex:1;min-width:14rem} button{background:#7a2e8f;border-color:#7a2e8f;cursor:pointer}
 .insight{background:#1f1b2b;border-left:3px solid #b78cff;padding:.5rem .8rem;margin-bottom:1rem;color:#cfc6e6;font-size:13px}
 table{border-collapse:collapse;width:100%;font:12.5px/1.45 ui-monospace,monospace} td{padding:.1rem .6rem .1rem 0;vertical-align:top}
 td.t{color:#9a91b5;white-space:nowrap} td.h{color:#8fd3ff;white-space:nowrap} td.g{color:#ffcf8f;white-space:nowrap}
-td.m{word-break:break-word} .muted{color:#9a91b5} mark{background:#5b3d00;color:inherit}
+td.m{word-break:break-word} .muted{color:#9a91b5} mark{background:#5b3d00;color:inherit} .err{color:#ff9b8f}
+.rules td{padding:.3rem .8rem .3rem 0} .rules form{margin:0} .firing{color:#ff9b8f;font-weight:600} h2{font-size:15px;margin:1.2rem 0 .4rem}
 '''
 
 
@@ -126,6 +349,13 @@ class Handler(BaseHTTPRequestHandler):
                       [('WWW-Authenticate', 'Basic realm="Efrafa Insight"')])
         return ok
 
+    def json(self, data, code=200):
+        self.send(code, (json.dumps(data, indent=1) + '\n').encode(), 'application/json')
+
+    def body(self):
+        n = int(self.headers.get('Content-Length') or 0)
+        return self.rfile.read(n) if 0 < n <= 65536 else b''
+
     def do_GET(self):
         if not self.authorised():
             return
@@ -139,13 +369,75 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == '/api/search':
             results, more = search(q, host, since, until)
             return self.json({'results': [dict(r, time=r['time'].isoformat()) for r in results], 'truncated': more})
+        if u.path in ('/api/alerts', '/alerts') and alerts_on():
+            rules, err = self.rules()
+            if u.path == '/api/alerts':
+                return self.json({'rules': rules, **alert_state(), **({'error': err} if err else {})})
+            return self.alerts_page(rules, err or a.get('error', ''))
         if u.path != '/':
             return self.send(404, b'Not found\n', 'text/plain')
         results, more = search(q, host, since, until)
         self.page(a, results, more, list(hosts()))
 
-    def json(self, data):
-        self.send(200, (json.dumps(data, indent=1) + '\n').encode(), 'application/json')
+    def rules(self):
+        """(every rule with its source, an error reaching the custom ones or '')."""
+        rules = [dict(r, source='managed') for r in managed_rules()]
+        try:
+            return rules + [dict(r, source='custom') for r in custom_rules()], ''
+        except OSError as e:
+            return rules, f'The Efrafa cloud, which keeps your custom rules, is unreachable ({e}).'
+
+    def change(self, add=None, delete=None):
+        """Add or delete a custom rule: '' or what went wrong."""
+        try:
+            rules = custom_rules()
+            if delete:
+                rules = [r for r in rules if r['name'] != delete]
+            if add:
+                r = rule(add)
+                if any(m['name'] == r['name'] for m in managed_rules()):
+                    raise ValueError(f'"{r["name"]}" is a managed rule\'s name')
+                rules = [x for x in rules if x['name'] != r['name']] + [r]
+            save_custom(rules)
+            return ''
+        except ValueError as e:
+            return str(e)
+        except OSError as e:
+            return f'The Efrafa cloud, which keeps your custom rules, is unreachable ({e}).'
+
+    def do_POST(self):
+        if not self.authorised():
+            return
+        if not alerts_on():
+            return self.send(404, b'Not found\n', 'text/plain')
+        if self.path == '/api/alerts':
+            try:
+                d = json.loads(self.body() or b'null')
+            except ValueError:
+                d = None
+            err = self.change(add=d) if isinstance(d, dict) else 'a rule is an object'
+            return self.json({'error': err} if err else {'ok': True}, 400 if err else 200)
+        if self.path == '/alerts':
+            f = {k: v[0] for k, v in urllib.parse.parse_qs(self.body().decode(errors='replace')).items()}
+            err = self.change(delete=f.get('delete')) if f.get('delete') else self.change(add=f)
+            loc = '/alerts' + (f'?error={urllib.parse.quote(err)}' if err else '')
+            return self.send(303, b'', 'text/plain', [('Location', loc)])
+        self.send(404, b'Not found\n', 'text/plain')
+
+    def do_DELETE(self):
+        if not self.authorised():
+            return
+        name = urllib.parse.unquote(self.path[len('/api/alerts/'):]) if self.path.startswith('/api/alerts/') else ''
+        if not alerts_on() or not name:
+            return self.send(404, b'Not found\n', 'text/plain')
+        err = self.change(delete=name)
+        self.json({'error': err} if err else {'ok': True}, 400 if err else 200)
+
+    def doc(self, body):
+        nav = '<a href="/">Search</a>' + ('<a href="/alerts">Alerts</a>' if alerts_on() else '')
+        return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+                f'<title>Efrafa Insight</title><style>{CSS}</style></head><body>'
+                f'<header><b>Efrafa Insight&trade;</b><span>Agentic Blockchain observability.</span>{nav}</header><main>{body}</main></body></html>').encode()
 
     def page(self, a, results, more, known):
         e = html.escape
@@ -163,18 +455,39 @@ class Handler(BaseHTTPRequestHandler):
         n = len(results)
         count = (f'{n} event{"" if n == 1 else "s"}, newest first' + (f' (showing the newest {LIMIT}: narrow the search)' if more else '')
                  if n else 'No events match.')
-        doc = (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
-               f'<title>Efrafa Insight</title><style>{CSS}</style></head><body>'
-               f'<header><b>Efrafa Insight&trade;</b><span>Agentic Blockchain observability. Read-only.</span></header><main>'
-               f'<div class="insight">Agentic summary: your posture is being reasoned about. No conclusions have been anchored to the Chain yet.</div>'
-               f'<form><input name="q" placeholder="Search events" value="{e(a.get("q", ""))}">'
-               f'<select name="host"><option value="">all hosts</option>{opts}</select>'
-               f'<select name="since"><option value="">any time</option>{spans}</select>'
-               f'<button>Search</button></form><p class="muted">{count}</p><table>{rows}</table></main></body></html>').encode()
-        self.send(200, doc, 'text/html; charset=utf-8')
+        self.send(200, self.doc(
+            f'<div class="insight">Agentic summary: your posture is being reasoned about. No conclusions have been anchored to the Chain yet.</div>'
+            f'<form><input name="q" placeholder="Search events" value="{e(a.get("q", ""))}">'
+            f'<select name="host"><option value="">all hosts</option>{opts}</select>'
+            f'<select name="since"><option value="">any time</option>{spans}</select>'
+            f'<button>Search</button></form><p class="muted">{count}</p><table>{rows}</table>'), 'text/html; charset=utf-8')
+
+    def alerts_page(self, rules, err):
+        e, st = html.escape, alert_state()
+        firing = set(st.get('firing', []))
+        rows = ''.join(
+            f'<tr><td{" class=firing" if r["name"] in firing else ""}>{e(r["name"])}{" (firing)" if r["name"] in firing else ""}</td>'
+            f'<td>{e(r["match"])}</td><td>{e(r["host"] or "any host")}</td><td>{r["count"]} in {e(r["window"])}</td>'
+            f'<td class="muted">{"managed by your Efrafa Customer Success Partner" if r["source"] == "managed" else "custom"}</td><td>'
+            + (f'<form method="post" action="/alerts"><input type="hidden" name="delete" value="{e(r["name"])}"><button>Delete</button></form>'
+               if r['source'] == 'custom' else '') + '</td></tr>' for r in rules) or '<tr><td class="muted">No rules yet.</td></tr>'
+        recent = ''.join(f'<tr><td class="t">{e(x["time"][:19].replace("T", " "))}</td><td class="m">{e(x["text"])}</td></tr>'
+                         for x in st.get('recent', [])) or '<tr><td class="muted">Nothing yet.</td></tr>'
+        self.send(200, self.doc(
+            f'<div class="insight">Alerts post to your team chat when events match a rule. Each alert is reasoned about agentically.</div>'
+            + (f'<p class="err">{e(err)}</p>' if err else '') +
+            f'<h2>Rules</h2><table class="rules">{rows}</table>'
+            f'<h2>New rule</h2><form method="post" action="/alerts"><input name="name" placeholder="Name" required>'
+            f'<input name="match" placeholder="Words to match" required><input name="host" placeholder="Host (any)">'
+            f'<input name="count" value="1" size="4" title="How many matching events"><span class="muted">in</span>'
+            f'<input name="window" value="5m" size="4" title="Within, like 30s, 5m or 2h"><button>Add rule</button></form>'
+            f'<h2>Recent alerts</h2><table>{recent}</table>'), 'text/html; charset=utf-8')
 
 
 if __name__ == '__main__':
-    if sys.argv[1:] != ['serve']:
+    if sys.argv[1:] == ['serve']:
+        ThreadingHTTPServer(('', int(os.environ.get('EFRAFA_PORT', '80'))), Handler).serve_forever()
+    elif sys.argv[1:] == ['alerts']:
+        alerts()
+    else:
         sys.exit(__doc__)
-    ThreadingHTTPServer(('', int(os.environ.get('EFRAFA_PORT', '80'))), Handler).serve_forever()

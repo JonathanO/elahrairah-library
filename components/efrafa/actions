@@ -1,0 +1,3 @@
+# Host actions for Insight's alerts: posting in the chat, and keeping custom rules across resets.
+chat
+settings

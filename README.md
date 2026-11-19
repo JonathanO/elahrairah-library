@@ -6,7 +6,7 @@ Reusable components for [elahrairah](../elahrairah) worlds. Use one from a world
 logs   container   component=efrafa ssh=no
 ```
 
-A component is a directory in `components/` with an `install.sh` (runs on the host at first boot, with the host's options as environment variables), an optional `packages` list (installed into the world's image), an optional `manual.md` (the vendor's documentation, on the world's internet at `vendor/<name>.md`, or for a component sold under several names, one per name in `vendor/<name>.md`, of which the world gets the one its `<COMPONENT>_VENDOR` option picks, default the name in `vendor/default`) and an optional `actions` (the host actions it needs, e.g. `power`).
+A component is a directory in `components/` with an `install.sh` (runs on the host at first boot, with the host's options as environment variables), an optional `packages` list (installed into the world's image), an optional `manual.md` (the vendor's documentation, on the world's internet at `vendor/<name>.md`, or for a component sold under several names, one per name in `vendor/<name>.md`, of which the world gets the one its `<COMPONENT>_VENDOR` option picks, default the name in `vendor/default`) and an optional `actions` (the host actions it needs, one a line: `power`; `chat`, to post alerts in the chat; `settings`, to keep the learner's settings across resets).
 
 ## Components
 
@@ -33,8 +33,12 @@ Optionally, the learner can read what it has collected: Efrafa Insight, a read-o
 |---|---|---|
 | `EFRAFA_SEARCH` | `off` | Efrafa Insight (`efrafa-ctl search on|off`) |
 | `EFRAFA_USER`, `EFRAFA_PASSWORD` | `efrafa`, `efrafa` | its login |
+| `EFRAFA_ALERTS` | `off` | alerts in the company chat (`efrafa-ctl alerts on|off`) |
+| `EFRAFA_ALERT_NAME` | `Insight` | who they're from in the chat |
 
-`python3 components/efrafa/test.py` tests the search and its API without a world.
+Alerts (the manual's section 5.8) post to the chat through the framework's host actions when enough collected events match a rule within a window (`3 in 5m`), and again when it's resolved. Managed rules are the world's: files in `/etc/efrafa/alerts.d/` (`key=value` lines: `name`, `match`, `host`, `count`, `window`), written by the world's `provision.sh`, or by a `break`. Custom rules are the learner's, added on Insight's Alerts page or its API and kept by the framework across resets. Alerts count only what the box has ingested.
+
+`python3 components/efrafa/test.py` tests the search, the alerts and their API without a world.
 
 ### pdu: Kehaar SwitchedRack PDU
 

@@ -2,6 +2,7 @@
 # efrafa-ctl maintenance|throttle|updates on|off|status|run   the vendor's faults; run: once now, in the foreground
 # efrafa-ctl inputs [udp] [tcp] [relp]                        the protocols it accepts (none given: show them)
 # efrafa-ctl search on|off|status                             Efrafa Insight, the search page (not a fault)
+# efrafa-ctl alerts on|off|status                             its alerts in the chat (rules: /etc/efrafa/alerts.d)
 set -eu
 . /etc/efrafa/efrafa.conf
 d=/etc/cron.d
@@ -21,6 +22,9 @@ case "${1:-} ${2:-}" in
   "search on") systemctl enable -q --now efrafa-insight ;;
   "search off") systemctl disable -q --now efrafa-insight ;;
   "search status") systemctl is-enabled -q efrafa-insight && echo on || echo off ;;
+  "alerts on") touch /etc/efrafa/alerts.on; systemctl enable -q --now efrafa-alerts ;;
+  "alerts off") rm -f /etc/efrafa/alerts.on; systemctl disable -q --now efrafa-alerts ;;
+  "alerts status") [ -e /etc/efrafa/alerts.on ] && echo on || echo off ;;
   "inputs "*)
     shift
     [ $# -gt 0 ] || { cat /etc/efrafa/inputs; exit; }
@@ -35,5 +39,5 @@ case "${1:-} ${2:-}" in
     mv /etc/efrafa/inputs.conf.new /etc/efrafa/inputs.conf
     echo "$*" > /etc/efrafa/inputs
     systemctl try-restart rsyslog ;;
-  *) echo "usage: efrafa-ctl maintenance|throttle|updates on|off|status|run, efrafa-ctl inputs [udp] [tcp] [relp], efrafa-ctl search on|off|status" >&2; exit 1 ;;
+  *) echo "usage: efrafa-ctl maintenance|throttle|updates on|off|status|run, efrafa-ctl inputs [udp] [tcp] [relp], efrafa-ctl search|alerts on|off|status" >&2; exit 1 ;;
 esac

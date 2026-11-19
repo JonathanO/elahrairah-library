@@ -11,6 +11,8 @@
 #   EFRAFA_UPDATE_SCHEDULE  cron spec   when updates run, default 04:00 daily
 #   EFRAFA_SEARCH           on|off      Efrafa Insight, a read-only search page and JSON API on port 80, default off
 #   EFRAFA_USER, EFRAFA_PASSWORD        its login, default efrafa / efrafa
+#   EFRAFA_ALERTS           on|off      alerts in the company chat, from rules (Insight's Alerts page), default off
+#   EFRAFA_ALERT_NAME       name        who the alerts are from in the chat, default Insight
 set -eu
 cd "$(dirname "$0")"
 mkdir -p /etc/efrafa /var/spool/rsyslog
@@ -25,7 +27,9 @@ install -m 755 maintenance /usr/local/sbin/efrafa-maintenance
 install -m 755 throttle /usr/local/sbin/efrafa-throttle
 install -m 755 efrafa-ctl /usr/local/sbin/efrafa-ctl
 install -m 755 insight /usr/local/sbin/efrafa-insight
-printf 'EFRAFA_USER=%s\nEFRAFA_PASSWORD=%s\n' "${EFRAFA_USER:-efrafa}" "${EFRAFA_PASSWORD:-efrafa}" > /etc/efrafa/insight.conf
+printf 'EFRAFA_USER=%s\nEFRAFA_PASSWORD=%s\nEFRAFA_ALERT_NAME=%s\n' "${EFRAFA_USER:-efrafa}" "${EFRAFA_PASSWORD:-efrafa}" \
+  "${EFRAFA_ALERT_NAME:-Insight}" > /etc/efrafa/insight.conf
+mkdir -p /etc/efrafa/alerts.d  # managed alert rules: the world's provision.sh can put some here
 chmod 600 /etc/efrafa/insight.conf
 cat > /etc/systemd/system/efrafa-insight.service <<'UNIT'
 [Unit]
@@ -35,6 +39,19 @@ After=network-online.target
 [Service]
 ExecStart=/usr/local/sbin/efrafa-insight serve
 Restart=always
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+cat > /etc/systemd/system/efrafa-alerts.service <<'UNIT'
+[Unit]
+Description=Efrafa Insight alerts
+After=network-online.target rsyslog.service
+
+[Service]
+ExecStart=/usr/local/sbin/efrafa-insight alerts
+Restart=always
+RestartSec=5
 
 [Install]
 WantedBy=multi-user.target
@@ -58,6 +75,7 @@ efrafa-ctl maintenance "${EFRAFA_MAINTENANCE:-off}"
 efrafa-ctl throttle "${EFRAFA_THROTTLE:-off}"
 efrafa-ctl updates "${EFRAFA_UPDATES:-off}"
 efrafa-ctl search "${EFRAFA_SEARCH:-off}"
+efrafa-ctl alerts "${EFRAFA_ALERTS:-off}"
 # Rotate the collected log hourly past 500 MB, keeping one.
 cat > /etc/logrotate.d/efrafa <<'CONF'
 /var/log/remote.log {

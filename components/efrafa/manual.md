@@ -95,6 +95,29 @@ curl -u <login> 'http://<appliance>/api/hosts'
 
 `since` and `until` also accept ISO 8601 times (`2026-01-31T09:00`). The API returns `results` (each with `time`, `host`, `tag` and `message`) and `truncated`. The Agentic Summary is not available through the API, for your protection.
 
+### 5.8 Insight Alerts™
+
+Where licensed, Insight Alerts posts to your team chat when the telemetry the Appliance ingests matches a rule. Each alert is reasoned about agentically and carries an Agentic Confidence score.
+
+A rule fires when **count** matching events arrive within **window**, and is resolved when a whole window passes with fewer.
+
+| Field | Meaning |
+|---|---|
+| Name | What the alert is called in the chat. |
+| Match | Events containing every word, in any case, as in Search. |
+| Host | Events from one sender, or from any. |
+| Count, window | How many matching events, within how long: `30s`, `5m`, `2h`, at most `24h`. |
+
+Rules are managed or custom. Managed rules are configured for you by your Efrafa Customer Success Partner and cannot be changed. Custom rules are yours: add and delete them on Insight's Alerts page, or through the API. They are kept in the Efrafa cloud, so they survive anything that happens to the Appliance, except the Efrafa cloud being unreachable, during which they cannot be changed.
+
+```
+curl -u <login> 'http://<appliance>/api/alerts'
+curl -u <login> -X POST 'http://<appliance>/api/alerts' -d '{"name": "disk full", "match": "No space left", "count": 1, "window": "10m"}'
+curl -u <login> -X DELETE 'http://<appliance>/api/alerts/disk%20full'
+```
+
+Alerts are computed from ingested telemetry. Telemetry that has not been ingested has not happened yet.
+
 ## 6. Troubleshooting
 
 | Symptom | Resolution |

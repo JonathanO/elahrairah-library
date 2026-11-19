@@ -49,4 +49,106 @@ assert code == 200 and 'No events match' in body and '<script>' not in body
 code, body = get('/?q=nginx')
 assert '<mark>nginx</mark>' in body and '1 event,' in body, body
 assert get('/elsewhere')[0] == 404
+assert get('/alerts')[0] == 404 and 'Alerts' not in get('/')[1]  # alerts are off
+
+# Alerts: rules, firing and resolving, following the log, and the API against a fake host actions server.
+r = i.rule({'name': 'nginx errors', 'match': ' nginx emerg ', 'host': 'web1', 'count': '3', 'window': '5m'})
+assert r == {'name': 'nginx errors', 'match': 'nginx emerg', 'host': 'web1', 'count': 3, 'window': '5m'}
+for bad in ({'name': '', 'match': 'x'}, {'name': 'a', 'match': ''}, {'name': 'a', 'match': 'x', 'count': 0},
+            {'name': 'a', 'match': 'x', 'window': '2d'}, {'name': 'a', 'match': 'x', 'host': 'two hosts'}, 'not a dict'):
+    try:
+        i.rule(bad)
+        raise AssertionError(bad)
+    except ValueError:
+        pass
+os.makedirs(f'{d}/alerts.d')
+open(f'{d}/alerts.d/disk.rule', 'w').write('# the security team\nname=disk full\nmatch=No space left\ncount=1\nwindow=10m\n')
+open(f'{d}/alerts.d/broken.rule', 'w').write('name=broken\n')
+open(f'{d}/alerts.d/ignored.txt', 'w').write('name=x\nmatch=y\n')
+i.ALERTS_D = f'{d}/alerts.d'
+assert i.managed_rules() == [{'name': 'disk full', 'match': 'No space left', 'host': '', 'count': 1, 'window': '10m'}]
+
+w = i.Watch(r)
+ev = lambda host, msg: (i.parse(f'{t(0)} {host} nginx[1]: {msg}'), f'{t(0)} {host} nginx[1]: {msg}')
+for k in range(2):
+    w.feed(*ev('web1', '[emerg] unexpected "}"'), 100 + k)
+w.feed(*ev('web2', '[emerg] elsewhere'), 102)  # another host
+w.feed(*ev('web1', 'started'), 103)  # doesn't match
+assert w.step(104) is None
+w.feed(*ev('web1', '[EMERG] again'), 110)  # any case
+assert w.step(111).startswith('FIRING nginx errors: 3 matching events from web1 in the last 5m.')
+assert w.step(112) is None  # once
+assert w.step(401) is None  # two have aged out: below since now
+assert w.step(700) is None and w.step(701).startswith('RESOLVED nginx errors')
+assert w.step(702) is None
+old = [w]
+assert i.watches_for([r], old)[0] is w and i.watches_for([dict(r, count=4)], old)[0] is not w  # kept unless changed
+
+log = f'{d}/follow.log'
+open(log, 'w').write('old line\n')
+f = i.follow(log)
+assert next(f) is None  # what's there already isn't news
+open(log, 'a').write('new li')
+assert next(f) is None  # half a line
+open(log, 'a').write('ne\n')
+assert next(f) == 'new line\n'
+os.rename(log, log + '.1'); open(log, 'w').write('after rotation\n')
+assert next(f) == 'after rotation\n' and next(f) is None
+
+
+class FakeActions(i.BaseHTTPRequestHandler):
+    settings, chat = {}, []
+
+    def log_message(self, *a):
+        pass
+
+    def reply(self, data, code=200):
+        body = json.dumps(data).encode()
+        self.send_response(code)
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        self.reply(FakeActions.settings if self.headers['Authorization'] == 'Bearer tok' else {}, 200 if self.headers['Authorization'] == 'Bearer tok' else 403)
+
+    def do_PUT(self):
+        FakeActions.settings = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        self.reply({'ok': True})
+
+    def do_POST(self):
+        FakeActions.chat.append(json.loads(self.rfile.read(int(self.headers['Content-Length']))))
+        self.reply({'ok': True})
+
+
+fake = i.ThreadingHTTPServer(('127.0.0.1', 0), FakeActions)
+threading.Thread(target=fake.serve_forever, daemon=True).start()
+open(f'{d}/token', 'w').write('tok\n')
+i.ACTIONS, i.TOKEN, i.ALERTS_ON, i.ALERT_STATE = f'http://127.0.0.1:{fake.server_port}', f'{d}/token', f'{d}/alerts.on', f'{d}/alerts.json'
+open(i.ALERTS_ON, 'w').close()
+
+
+def call(method, path, body=None):
+    req = urllib.request.Request(url + path, method=method, data=None if body is None else json.dumps(body).encode(),
+                                 headers={'Authorization': 'Basic ' + base64.b64encode(b'sec:pw').decode()})
+    try:
+        with urllib.request.urlopen(req) as resp:
+            return resp.status, json.loads(resp.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read())
+
+
+assert call('POST', '/api/alerts', {'name': 'oom', 'match': 'Out of memory', 'count': 1, 'window': '1m'}) == (200, {'ok': True})
+assert FakeActions.settings == {'rules': [{'name': 'oom', 'match': 'Out of memory', 'host': '', 'count': 1, 'window': '1m'}]}
+assert call('POST', '/api/alerts', {'name': 'disk full', 'match': 'x'})[0] == 400  # a managed rule's name
+assert call('POST', '/api/alerts', {'name': 'bad', 'match': 'x', 'window': 'soon'})[0] == 400
+code, a = call('GET', '/api/alerts')
+assert [(x['name'], x['source']) for x in a['rules']] == [('disk full', 'managed'), ('oom', 'custom')] and a['firing'] == []
+code, body = get('/alerts')
+assert 'Customer Success Partner' in body and 'Delete' in body and 'Out of memory' in body and '>Alerts<' in get('/')[1]
+assert call('DELETE', '/api/alerts/oom') == (200, {'ok': True}) and FakeActions.settings == {'rules': []}
+i.TOKEN = f'{d}/no-token'
+code, a = call('GET', '/api/alerts')
+assert 'unreachable' in a['error'] and [x['name'] for x in a['rules']] == ['disk full']  # managed rules still show
+assert call('POST', '/api/alerts', {'name': 'x', 'match': 'y'})[0] == 400
 print('ok')
