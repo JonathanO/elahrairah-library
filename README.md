@@ -1,6 +1,6 @@
 # elahrairah-library
 
-Reusable components for [elahrairah](../elahrairah) worlds. Use one from a world's `hosts` file:
+Reusable components for [elahrairah](https://github.com/JonathanO/elahrairah) worlds. Use one from a world's `hosts` file:
 
 ```
 logs   container   component=efrafa ssh=no
